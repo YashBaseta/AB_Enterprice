@@ -1,0 +1,240 @@
+export const COMPANY_INFO = {
+  name: 'AB ENTERPRISE',
+  displayName: 'A B ENTERPRISE',
+  tagline: 'The Complete Air Conditioning Solutions',
+  category: 'Air Conditioning Solutions Provider Company',
+  address: 'F-86, First Floor, Sumatinath Society, Kathwada Road, Nava Naroda, Ahmedabad, Gujarat 382330',
+  shortAddress: 'F-86, Sumtinathprabhu Society, Kathwada Road, Naroda, Ahmedabad',
+  gstin: '24CBCPB8424N1ZN',
+  state: 'Gujarat',
+  stateCode: '24',
+  email: 'abenterprise2605@gmail.com',
+  phones: '7817878915, 7383172631',
+  bankName: 'SARASPUR NAGARIK CO-OP. BANK LTD',
+  accountNumber: '010111101000252',
+  ifsc: 'SNBK0000010',
+  defaultTerms: [
+    '1) Price Validity - 15 days from the date of offer.',
+    '2) The order & cheque will be executed in the favour of : AB ENTERPRISE',
+    '3) Payment Terms (Equipment): 100% Advance.',
+    '4) Payment Terms (Material): 50% Advance, 40% after material delivery, 10% after commissioning.',
+    '5) Equipment Delivery Time: 7 to 8 Weeks from Technically & Commercially Confirmed Order.',
+    '6) Any type of civil, carpentry, masonry or electrical works are not in our scope of work.',
+    '7) Any item not specifically mentioned in this offer will be charged extra as applicable.',
+    '8) Final billing at actual site measurement.'
+  ].join('\n')
+};
+
+export const WORKSHOP_STATE = 'Gujarat';
+
+export const HVAC_BUSINESS_LINES = [
+  'AC Sales & Installation',
+  'Commercial HVAC Project',
+  'Repair, Maintenance & AMC'
+];
+
+export const JOB_STATUSES = [
+  'Enquiry',
+  'Site Survey',
+  'Quotation',
+  'PO Received',
+  'Material Pending',
+  'Work in Progress',
+  'Testing & Commissioning',
+  'Completed',
+  'Dispatched',
+  'Closed',
+  'Cancelled'
+];
+
+export const ACTIVE_SITE_STATUSES = [
+  'PO Received',
+  'Material Pending',
+  'Work in Progress',
+  'Testing & Commissioning'
+];
+
+export const PRIORITIES = ['Low', 'Normal', 'High', 'Urgent'];
+
+export const EXPENSE_CATEGORIES = [
+  'Material & Equipment Purchase',
+  'Site Labour & Subcontract',
+  'Technician Salary',
+  'Tools & Refrigerant',
+  'Transport & Crane',
+  'Office & Warehouse Rent',
+  'Electricity',
+  'Other'
+];
+
+export function formatINR(amount) {
+  const num = Number(amount || 0);
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0
+  }).format(num);
+}
+
+export function formatINRDecimal(amount) {
+  const num = Number(amount || 0);
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(num);
+}
+
+export function formatDate(dateStr) {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
+}
+
+export function todayISO() {
+  return '2026-12-08';
+}
+
+export function isJobDelayed(job, referenceDate = todayISO()) {
+  if (!job || !job.expectedDeliveryDate) return false;
+  if (['Completed', 'Dispatched', 'Closed', 'Cancelled'].includes(job.status)) {
+    return false;
+  }
+  return job.expectedDeliveryDate < referenceDate;
+}
+
+export function computeGstSplit(taxableAmount, customerState, gstRate = 18, applyRoundOff = false) {
+  const base = Math.round(Number(taxableAmount || 0) * 100) / 100;
+  const rate = Number(gstRate || 0);
+  const rawTax = Math.round(base * rate) / 100;
+  const isIntraState = (customerState || '').trim().toLowerCase() === WORKSHOP_STATE.toLowerCase();
+
+  let cgst = 0;
+  let sgst = 0;
+  let igst = 0;
+
+  if (isIntraState) {
+    cgst = Math.round((rawTax / 2) * 100) / 100;
+    sgst = Math.round((rawTax - cgst) * 100) / 100;
+  } else {
+    igst = Math.round(rawTax * 100) / 100;
+  }
+
+  const totalTax = Math.round((cgst + sgst + igst) * 100) / 100;
+  const rawGrand = Math.round((base + totalTax) * 100) / 100;
+  const grandTotal = applyRoundOff ? Math.round(rawGrand) : rawGrand;
+  const roundOff = applyRoundOff ? Math.round((grandTotal - rawGrand) * 100) / 100 : 0;
+
+  return {
+    isIntraState,
+    cgstRate: isIntraState ? rate / 2 : 0,
+    sgstRate: isIntraState ? rate / 2 : 0,
+    igstRate: isIntraState ? 0 : rate,
+    cgst,
+    sgst,
+    igst,
+    totalTax,
+    roundOff,
+    grandTotal
+  };
+}
+
+export function numberToIndianWords(amount) {
+  const num = Math.abs(Number(amount || 0));
+  const rupees = Math.floor(num);
+  const paise = Math.round((num - rupees) * 100);
+
+  const ones = [
+    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'
+  ];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+  const twoDigits = (n) => {
+    if (n === 0) return '';
+    if (n < 20) return ones[n];
+    return `${tens[Math.floor(n / 10)]}${n % 10 ? ` ${ones[n % 10]}` : ''}`;
+  };
+
+  const convertInt = (n) => {
+    if (n === 0) return 'Zero';
+    const parts = [];
+    const crore = Math.floor(n / 10000000);
+    const lakh = Math.floor((n % 10000000) / 100000);
+    const thousand = Math.floor((n % 100000) / 1000);
+    const hundred = Math.floor((n % 1000) / 100);
+    const rest = n % 100;
+
+    if (crore) parts.push(`${convertInt(crore)} Crore`);
+    if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
+    if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
+    if (hundred) parts.push(`${ones[hundred]} Hundred`);
+    if (rest) parts.push(twoDigits(rest));
+    return parts.join(' ').trim();
+  };
+
+  const rupeeWords = convertInt(rupees);
+  if (paise > 0) {
+    return `INR ${rupeeWords} and ${twoDigits(paise)} paise Only`;
+  }
+  return `INR ${rupeeWords} Only`;
+}
+
+export function nextCode(prefix, items, field) {
+  let maxNum = 0;
+  items.forEach((item) => {
+    const val = String(item[field] || '');
+    const match = val.match(/(\d+)$/);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  });
+  return `${prefix}${String(maxNum + 1).padStart(3, '0')}`;
+}
+
+export function downloadCSV(filename, headers, rows) {
+  const escape = (cell) => {
+    const str = String(cell ?? '');
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function getStatusBadgeClass(status) {
+  const s = (status || '').toLowerCase();
+  if (['completed', 'dispatched', 'paid', 'passed', 'approved', 'received', 'active', 'running'].includes(s)) {
+    return 'badge-emerald';
+  }
+  if (['work in progress', 'sent', 'partial', 'converted', 'ordered', 'scheduled', 'proforma', 'tax invoice'].includes(s)) {
+    return 'badge-cyan';
+  }
+  if (['testing & commissioning', 'po received', 'conditional', 'pm due', 'maintenance', 'pending'].includes(s)) {
+    return 'badge-amber';
+  }
+  if (['material pending', 'quotation', 'enquiry', 'site survey', 'draft', 'idle'].includes(s)) {
+    return 'badge-blue';
+  }
+  if (['overdue', 'failed', 'breakdown', 'breakdown call', 'rejected', 'cancelled', 'urgent', 'inactive', 'expired'].includes(s)) {
+    return 'badge-rose';
+  }
+  return 'badge-neutral';
+}

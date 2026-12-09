@@ -1,0 +1,285 @@
+-- AB ENTERPRISE Air Conditioning & HVAC ERP — PostgreSQL Schema
+
+CREATE TABLE IF NOT EXISTS roles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  permissions JSONB NOT NULL DEFAULT '[]'::jsonb
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  role_id TEXT REFERENCES roles(id),
+  phone TEXT DEFAULT '',
+  shift TEXT DEFAULT 'General',
+  status TEXT DEFAULT 'Active',
+  password_hint TEXT DEFAULT 'demo123'
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+  id TEXT PRIMARY KEY,
+  customer_code TEXT UNIQUE NOT NULL,
+  company_name TEXT NOT NULL,
+  contact_person TEXT DEFAULT '',
+  mobile TEXT DEFAULT '',
+  whatsapp TEXT DEFAULT '',
+  email TEXT DEFAULT '',
+  address TEXT DEFAULT '',
+  gst_number TEXT DEFAULT '',
+  state TEXT DEFAULT 'Gujarat',
+  status TEXT DEFAULT 'Active',
+  notes TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS suppliers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  contact_person TEXT DEFAULT '',
+  phone TEXT DEFAULT '',
+  email TEXT DEFAULT '',
+  gst_number TEXT DEFAULT '',
+  address TEXT DEFAULT '',
+  materials_supplied TEXT DEFAULT '',
+  outstanding_balance NUMERIC(14, 2) NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS amc_contracts (
+  id TEXT PRIMARY KEY,
+  contract_number TEXT UNIQUE NOT NULL,
+  customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  site_name TEXT NOT NULL,
+  equipment_type TEXT DEFAULT '',
+  capacity_summary TEXT DEFAULT '',
+  contract_type TEXT DEFAULT 'Comprehensive',
+  frequency TEXT DEFAULT 'Quarterly',
+  annual_value NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  start_date TEXT DEFAULT '',
+  end_date TEXT DEFAULT '',
+  next_service_date TEXT DEFAULT '',
+  visits_completed INTEGER NOT NULL DEFAULT 0,
+  visits_planned INTEGER NOT NULL DEFAULT 4,
+  status TEXT DEFAULT 'Active'
+);
+
+CREATE TABLE IF NOT EXISTS service_logs (
+  id TEXT PRIMARY KEY,
+  date TEXT NOT NULL,
+  contract_id TEXT REFERENCES amc_contracts(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  technician TEXT DEFAULT '',
+  cost NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  downtime_hours NUMERIC(8, 2) NOT NULL DEFAULT 0,
+  status TEXT DEFAULT 'Scheduled'
+);
+
+CREATE TABLE IF NOT EXISTS materials (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  grade TEXT DEFAULT '',
+  size TEXT DEFAULT '',
+  stock_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  uom TEXT DEFAULT 'Nos',
+  purchase_price NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  supplier_id TEXT REFERENCES suppliers(id) ON DELETE SET NULL,
+  min_stock_level NUMERIC(14, 2) NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS tooling (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  category TEXT DEFAULT '',
+  spec TEXT DEFAULT '',
+  stock_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  uom TEXT DEFAULT 'Nos',
+  unit_cost NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  min_stock NUMERIC(14, 2) NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS quotations (
+  id TEXT PRIMARY KEY,
+  quotation_number TEXT UNIQUE NOT NULL,
+  date TEXT NOT NULL,
+  customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  site_name TEXT DEFAULT '',
+  business_line TEXT DEFAULT 'Commercial HVAC Project',
+  part_name TEXT NOT NULL,
+  drawing_number TEXT DEFAULT '',
+  material_grade TEXT DEFAULT '',
+  quantity NUMERIC(14, 2) NOT NULL DEFAULT 1,
+  rate NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  discount_percent NUMERIC(5, 2) NOT NULL DEFAULT 0,
+  gst_rate NUMERIC(5, 2) NOT NULL DEFAULT 18,
+  valid_until TEXT DEFAULT '',
+  status TEXT DEFAULT 'Sent',
+  converted_job_id TEXT DEFAULT '',
+  terms TEXT DEFAULT '',
+  items JSONB NOT NULL DEFAULT '[]'::jsonb
+);
+
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY,
+  job_number TEXT UNIQUE NOT NULL,
+  customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  customer_po_number TEXT DEFAULT '',
+  business_line TEXT DEFAULT 'Commercial HVAC Project',
+  part_name TEXT NOT NULL,
+  drawing_number TEXT DEFAULT '',
+  drawing_revision TEXT DEFAULT 'Rev A',
+  part_description TEXT DEFAULT '',
+  material_grade TEXT DEFAULT '',
+  raw_material_size TEXT DEFAULT '',
+  site_location TEXT DEFAULT '',
+  quantity NUMERIC(14, 2) NOT NULL DEFAULT 1,
+  completed_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  rejected_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  machine_id TEXT DEFAULT '',
+  operations JSONB NOT NULL DEFAULT '[]'::jsonb,
+  rate_per_piece NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  estimated_cost_per_piece NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  estimated_machining_time_hrs NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  start_date TEXT DEFAULT '',
+  expected_delivery_date TEXT DEFAULT '',
+  actual_completion_date TEXT DEFAULT '',
+  priority TEXT DEFAULT 'Normal',
+  status TEXT DEFAULT 'PO Received',
+  special_instructions TEXT DEFAULT '',
+  attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
+  quotation_id TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS site_logs (
+  id TEXT PRIMARY KEY,
+  date TEXT NOT NULL,
+  job_id TEXT REFERENCES jobs(id) ON DELETE CASCADE,
+  machine_id TEXT DEFAULT '',
+  operator_name TEXT DEFAULT '',
+  shift TEXT DEFAULT 'Day Shift',
+  planned_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  completed_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  rejected_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  production_time_hrs NUMERIC(8, 2) NOT NULL DEFAULT 0,
+  downtime_hrs NUMERIC(8, 2) NOT NULL DEFAULT 0,
+  downtime_reason TEXT DEFAULT '',
+  notes TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS stock_transactions (
+  id TEXT PRIMARY KEY,
+  date TEXT NOT NULL,
+  type TEXT NOT NULL,
+  material_id TEXT REFERENCES materials(id) ON DELETE CASCADE,
+  job_id TEXT DEFAULT '',
+  quantity NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  scrap_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  unit_cost NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  reference TEXT DEFAULT '',
+  notes TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS tooling_logs (
+  id TEXT PRIMARY KEY,
+  date TEXT NOT NULL,
+  type TEXT NOT NULL,
+  tooling_id TEXT REFERENCES tooling(id) ON DELETE CASCADE,
+  job_id TEXT DEFAULT '',
+  machine_id TEXT DEFAULT '',
+  quantity NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  unit_cost NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  notes TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS invoices (
+  id TEXT PRIMARY KEY,
+  invoice_number TEXT NOT NULL,
+  doc_type TEXT DEFAULT 'Tax Invoice',
+  date TEXT NOT NULL,
+  due_date TEXT DEFAULT '',
+  customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  job_id TEXT DEFAULT '',
+  reference_no TEXT DEFAULT '',
+  place_of_supply TEXT DEFAULT 'Gujarat',
+  description TEXT DEFAULT '',
+  quantity NUMERIC(14, 2) NOT NULL DEFAULT 1,
+  rate NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  gst_rate NUMERIC(5, 2) NOT NULL DEFAULT 18,
+  apply_round_off BOOLEAN NOT NULL DEFAULT true,
+  paid_amount NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  status TEXT DEFAULT 'Unpaid',
+  items JSONB NOT NULL DEFAULT '[]'::jsonb
+);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY,
+  date TEXT NOT NULL,
+  customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  invoice_id TEXT REFERENCES invoices(id) ON DELETE CASCADE,
+  amount NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  mode TEXT DEFAULT 'NEFT / RTGS',
+  reference TEXT DEFAULT '',
+  notes TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS expenses (
+  id TEXT PRIMARY KEY,
+  date TEXT NOT NULL,
+  category TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  amount NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  vendor TEXT DEFAULT '',
+  job_id TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS purchase_orders (
+  id TEXT PRIMARY KEY,
+  po_number TEXT UNIQUE NOT NULL,
+  date TEXT NOT NULL,
+  supplier_id TEXT REFERENCES suppliers(id) ON DELETE SET NULL,
+  material_id TEXT DEFAULT '',
+  item_name TEXT NOT NULL,
+  quantity NUMERIC(14, 2) NOT NULL DEFAULT 1,
+  unit_price NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  status TEXT DEFAULT 'Ordered'
+);
+
+CREATE TABLE IF NOT EXISTS inspections (
+  id TEXT PRIMARY KEY,
+  job_id TEXT REFERENCES jobs(id) ON DELETE CASCADE,
+  drawing_revision TEXT DEFAULT 'Rev A',
+  date TEXT NOT NULL,
+  inspector TEXT DEFAULT '',
+  inspected_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  accepted_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  rejected_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  rework_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  status TEXT DEFAULT 'Passed',
+  parameters JSONB NOT NULL DEFAULT '[]'::jsonb,
+  notes TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS dispatches (
+  id TEXT PRIMARY KEY,
+  dispatch_number TEXT UNIQUE NOT NULL,
+  challan_number TEXT UNIQUE NOT NULL,
+  date TEXT NOT NULL,
+  job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,
+  customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  dispatch_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  transporter TEXT DEFAULT '',
+  vehicle_number TEXT DEFAULT '',
+  eway_bill_number TEXT DEFAULT '',
+  notes TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id TEXT PRIMARY KEY,
+  timestamp TEXT NOT NULL,
+  "user" TEXT NOT NULL,
+  role TEXT NOT NULL,
+  module TEXT NOT NULL,
+  action TEXT NOT NULL,
+  details TEXT DEFAULT ''
+);

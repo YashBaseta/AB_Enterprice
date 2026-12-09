@@ -1,0 +1,697 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useErp, getQuotationGross } from '../context/ErpContext';
+import { Icon } from '../components/Icons';
+import { Modal } from '../components/Modal';
+import { BrandLogo } from '../components/BrandLogo';
+import { ExcelQuoteModal } from '../components/ExcelQuoteModal';
+import {
+  COMPANY_INFO,
+  computeGstSplit,
+  formatDate,
+  formatINR,
+  formatINRDecimal,
+  getStatusBadgeClass,
+  HVAC_BUSINESS_LINES
+} from '../utils/formatters';
+
+const EMPTY_LINE = {
+  section: 'HIGH SIDE',
+  description: '',
+  size: '1.5 TR',
+  qty: 1,
+  unit: 'NOS',
+  supplyRate: 36950,
+  instaRate: 5500
+};
+
+export function QuotationsPage({ launchMode, onClearLaunchMode }) {
+  const {
+    quotations,
+    customers,
+    addCustomer,
+    addQuotation,
+    updateQuotationStatus,
+    convertQuotationToJob,
+    setActivePage
+  } = useErp();
+
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [showModal, setShowModal] = useState(false);
+  const [showExcelModal, setShowExcelModal] = useState(false);
+  const [previewQtn, setPreviewQtn] = useState(null);
+
+  const [showQuickCust, setShowQuickCust] = useState(customers.length === 0);
+  const [quickCust, setQuickCust] = useState({
+    companyName: '',
+    contactPerson: '',
+    mobile: '',
+    gstNumber: '',
+    state: 'Gujarat'
+  });
+
+  const [form, setForm] = useState({
+    customerId: customers[0]?.id || '',
+    siteName: '',
+    businessLine: HVAC_BUSINESS_LINES[1],
+    partName: '',
+    drawingNumber: 'HVAC BOQ Offer',
+    materialGrade: 'VRF / CHW / Split System',
+    discountPercent: 0,
+    gstRate: 18,
+    validUntil: '2026-12-23',
+    terms: COMPANY_INFO.defaultTerms,
+    status: 'Sent',
+    items: [{ ...EMPTY_LINE }]
+  });
+
+  useEffect(() => {
+    if (launchMode === 'manual') {
+      setForm((prev) => ({ ...prev, customerId: prev.customerId || customers[0]?.id || '' }));
+      setShowQuickCust(customers.length === 0);
+      setShowModal(true);
+      onClearLaunchMode?.();
+    } else if (launchMode === 'excel') {
+      setShowExcelModal(true);
+      onClearLaunchMode?.();
+    }
+  }, [launchMode, onClearLaunchMode, customers]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return quotations.filter((item) => {
+      if (statusFilter !== 'All' && item.status !== statusFilter) return false;
+      if (!q) return true;
+      const cust = customers.find((c) => c.id === item.customerId);
+      return (
+        item.quotationNumber.toLowerCase().includes(q) ||
+        item.partName.toLowerCase().includes(q) ||
+        (item.siteName || '').toLowerCase().includes(q) ||
+        (cust?.companyName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [quotations, customers, search, statusFilter]);
+
+  const calcTotals = (qtn) => {
+    const cust = customers.find((c) => c.id === qtn.customerId);
+    const gross = getQuotationGross(qtn);
+    const discount = Math.round((gross * Number(qtn.discountPercent || 0)) / 100);
+    const taxable = gross - discount;
+    const stateName = cust?.state || quickCust.state || 'Gujarat';
+    const gst = computeGstSplit(taxable, stateName, qtn.gstRate);
+    return { cust, gross, discount, taxable, ...gst };
+  };
+
+  const updateLine = (idx, key, value) => {
+    setForm((prev) => ({
+      ...prev,
+      items: prev.items.map((it, i) => (i === idx ? { ...it, [key]: value } : it))
+    }));
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    let targetCustomerId = form.customerId;
+    if ((showQuickCust || !targetCustomerId) && quickCust.companyName.trim()) {
+      const created = addCustomer({
+        ...quickCust,
+        whatsapp: quickCust.mobile,
+        email: '',
+        address: form.siteName || '',
+        notes: 'Created from Quotation screen'
+      });
+      targetCustomerId = created.id;
+    }
+    if (!targetCustomerId) return;
+
+    const cleanedItems = form.items.map((it) => ({
+      ...it,
+      qty: Number(it.qty || 1),
+      supplyRate: Number(it.supplyRate || 0),
+      instaRate: Number(it.instaRate || 0)
+    }));
+    const totalLineQty = cleanedItems.reduce((s, it) => s + it.qty, 0);
+    const totalGross = cleanedItems.reduce((s, it) => s + it.qty * (it.supplyRate + it.instaRate), 0);
+
+    addQuotation({
+      ...form,
+      customerId: targetCustomerId,
+      items: cleanedItems,
+      quantity: totalLineQty || 1,
+      rate: totalGross,
+      discountPercent: Number(form.discountPercent),
+      gstRate: Number(form.gstRate)
+    });
+    setShowModal(false);
+    setForm((prev) => ({
+      ...prev,
+      customerId: targetCustomerId,
+      siteName: '',
+      partName: '',
+      items: [{ ...EMPTY_LINE }]
+    }));
+  };
+
+  const formCalc = calcTotals(form);
+
+  const groupedPreviewSections = useMemo(() => {
+    if (!previewQtn) return [];
+    const lines =
+      Array.isArray(previewQtn.items) && previewQtn.items.length > 0
+        ? previewQtn.items
+        : [
+            {
+              section: 'HVAC BOQ',
+              description: previewQtn.partName,
+              size: previewQtn.materialGrade,
+              qty: previewQtn.quantity,
+              unit: 'NOS',
+              supplyRate: previewQtn.rate,
+              instaRate: 0
+            }
+          ];
+    const groups = [];
+    lines.forEach((line) => {
+      const secName = line.section || 'HVAC ITEMS';
+      let grp = groups.find((g) => g.section === secName);
+      if (!grp) {
+        grp = { section: secName, lines: [] };
+        groups.push(grp);
+      }
+      grp.lines.push(line);
+    });
+    return groups;
+  }, [previewQtn]);
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Quotations &amp; HVAC BOQ Offers</h1>
+          <p className="page-subtitle">
+            Create BOQ quotes manually or upload a customer Excel file to fill row prices and export back in the same format
+          </p>
+        </div>
+        <div className="page-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+            onClick={() => setShowExcelModal(true)}
+          >
+            <Icon name="download" size={16} /> Upload Excel Quote
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setForm((prev) => ({ ...prev, customerId: prev.customerId || customers[0]?.id || '' }));
+              setShowQuickCust(customers.length === 0);
+              setShowModal(true);
+            }}
+          >
+            <Icon name="plus" size={16} /> + Manual Quotation
+          </button>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="toolbar">
+          <input
+            className="input"
+            style={{ minWidth: 240, flex: 1 }}
+            placeholder="Search quote #, site name, customer or HVAC scope..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <select className="select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="All">Status: All</option>
+            <option value="Draft">Draft</option>
+            <option value="Sent">Sent</option>
+            <option value="Approved">Approved</option>
+            <option value="Converted">Converted</option>
+            <option value="Rejected">Rejected</option>
+          </select>
+        </div>
+
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Quote #</th>
+                <th>Customer &amp; Site</th>
+                <th>Scope &amp; BOQ Lines</th>
+                <th className="text-right">Taxable</th>
+                <th className="text-right">Total (Incl. GST)</th>
+                <th>Status</th>
+                <th className="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((qtn) => {
+                const t = calcTotals(qtn);
+                const lineCount = qtn.items?.length || 1;
+                return (
+                  <tr key={qtn.id}>
+                    <td>
+                      <div className="mono" style={{ fontWeight: 600 }}>{qtn.quotationNumber}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Valid: {formatDate(qtn.validUntil)}</div>
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{t.cust?.companyName}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        {qtn.siteName || t.cust?.state}
+                      </div>
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{qtn.partName}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        {qtn.businessLine || 'HVAC Project'} · <span className="mono">{lineCount} BOQ item{lineCount > 1 ? 's' : ''}</span>
+                      </div>
+                    </td>
+                    <td className="text-right mono">{formatINR(t.taxable)}</td>
+                    <td className="text-right mono" style={{ fontWeight: 600 }}>{formatINR(t.grandTotal)}</td>
+                    <td>
+                      <span className={`badge ${getStatusBadgeClass(qtn.status)}`}>{qtn.status}</span>
+                      {qtn.convertedJobId && (
+                        <div className="mono" style={{ fontSize: 11, color: 'var(--accent)', marginTop: 3 }}>
+                          → {qtn.convertedJobId}
+                        </div>
+                      )}
+                    </td>
+                    <td className="text-right">
+                      <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPreviewQtn(qtn)}>
+                          Quote PDF
+                        </button>
+                        {qtn.status === 'Sent' && (
+                          <button
+                            type="button"
+                            className="btn btn-success btn-sm"
+                            onClick={() => updateQuotationStatus(qtn.id, 'Approved')}
+                          >
+                            Approve
+                          </button>
+                        )}
+                        {qtn.status === 'Approved' && !qtn.convertedJobId && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => {
+                              const job = convertQuotationToJob(qtn.id);
+                              if (job) setActivePage('jobs');
+                            }}
+                          >
+                            Convert → Project
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No quotations yet. Click <strong>+ Manual Quotation</strong> or <strong>Upload Excel Quote</strong> to create one.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Create Manual Quotation Modal */}
+      {showModal && (
+        <Modal
+          large
+          title="Create New HVAC BOQ Quotation"
+          onClose={() => setShowModal(false)}
+          footer={
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => setShowModal(false)}>Cancel</button>
+              <button type="submit" form="qtn-form" className="btn btn-primary">Create Quotation</button>
+            </>
+          }
+        >
+          <form id="qtn-form" onSubmit={handleSubmit} className="form-grid">
+            <div className="form-group full" style={{ background: 'var(--bg-surface-2)', padding: 12, borderRadius: 8, border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <strong style={{ fontSize: 12.5 }}>Customer Details</strong>
+                {customers.length > 0 && (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowQuickCust((v) => !v)}>
+                    {showQuickCust ? 'Select Existing Customer' : '+ Quick New Customer'}
+                  </button>
+                )}
+              </div>
+              {!showQuickCust && customers.length > 0 ? (
+                <select
+                  className="select"
+                  value={form.customerId}
+                  onChange={(e) => setForm({ ...form, customerId: e.target.value })}
+                >
+                  {customers.filter((c) => c.status === 'Active').map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.companyName} ({c.state})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="form-grid-3">
+                  <input className="input" required placeholder="Company Name *" value={quickCust.companyName} onChange={(e) => setQuickCust({ ...quickCust, companyName: e.target.value })} />
+                  <input className="input" placeholder="Contact Person" value={quickCust.contactPerson} onChange={(e) => setQuickCust({ ...quickCust, contactPerson: e.target.value })} />
+                  <input className="input" placeholder="Mobile" value={quickCust.mobile} onChange={(e) => setQuickCust({ ...quickCust, mobile: e.target.value })} />
+                  <input className="input mono" placeholder="GSTIN" value={quickCust.gstNumber} onChange={(e) => setQuickCust({ ...quickCust, gstNumber: e.target.value.toUpperCase() })} />
+                  <input className="input" placeholder="State (e.g. Gujarat)" value={quickCust.state} onChange={(e) => setQuickCust({ ...quickCust, state: e.target.value })} />
+                </div>
+              )}
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Business Vertical *</label>
+              <select
+                className="select"
+                value={form.businessLine}
+                onChange={(e) => setForm({ ...form, businessLine: e.target.value })}
+              >
+                {HVAC_BUSINESS_LINES.map((b) => (
+                  <option key={b} value={b}>{b}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Design / System Spec</label>
+              <input
+                className="input"
+                value={form.drawingNumber}
+                onChange={(e) => setForm({ ...form, drawingNumber: e.target.value })}
+              />
+            </div>
+            <div className="form-group full">
+              <label className="form-label">Project / Quote Title *</label>
+              <input
+                className="input"
+                required
+                placeholder="e.g. SITC of 4-Way CHW Cassette Units & Low Side MS Piping"
+                value={form.partName}
+                onChange={(e) => setForm({ ...form, partName: e.target.value })}
+              />
+            </div>
+            <div className="form-group full">
+              <label className="form-label">Site Name &amp; Location *</label>
+              <input
+                className="input"
+                required
+                placeholder="e.g. 16th Floor, Nakshatra Building, GIFT City"
+                value={form.siteName}
+                onChange={(e) => setForm({ ...form, siteName: e.target.value })}
+              />
+            </div>
+
+            {/* Line Items */}
+            <div className="form-group full">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <label className="form-label" style={{ margin: 0 }}>BOQ Line Items (Supply + Installation)</label>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setForm((p) => ({ ...p, items: [...p.items, { ...EMPTY_LINE }] }))}
+                >
+                  + Add Line Item
+                </button>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {form.items.map((it, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '110px 1.8fr 80px 65px 75px 100px 95px 34px',
+                      gap: 6,
+                      alignItems: 'center'
+                    }}
+                  >
+                    <select className="select" value={it.section} onChange={(e) => updateLine(idx, 'section', e.target.value)}>
+                      <option value="HIGH SIDE">HIGH SIDE</option>
+                      <option value="LOW SIDE">LOW SIDE</option>
+                      <option value="EQUIPMENT">EQUIPMENT</option>
+                      <option value="AMC">AMC</option>
+                    </select>
+                    <input
+                      className="input"
+                      required
+                      placeholder="SITC of 4 Way 1.5 TR Cassette..."
+                      value={it.description}
+                      onChange={(e) => updateLine(idx, 'description', e.target.value)}
+                    />
+                    <input
+                      className="input"
+                      placeholder="Size"
+                      value={it.size}
+                      onChange={(e) => updateLine(idx, 'size', e.target.value)}
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      className="input mono"
+                      placeholder="Qty"
+                      value={it.qty}
+                      onChange={(e) => updateLine(idx, 'qty', e.target.value)}
+                    />
+                    <select className="select" value={it.unit} onChange={(e) => updateLine(idx, 'unit', e.target.value)}>
+                      <option value="NOS">NOS</option>
+                      <option value="RMT">RMT</option>
+                      <option value="LOT">LOT</option>
+                      <option value="SET">SET</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      className="input mono"
+                      placeholder="Supply ₹"
+                      value={it.supplyRate}
+                      onChange={(e) => updateLine(idx, 'supplyRate', e.target.value)}
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      className="input mono"
+                      placeholder="Insta ₹"
+                      value={it.instaRate}
+                      onChange={(e) => updateLine(idx, 'instaRate', e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={form.items.length === 1}
+                      onClick={() =>
+                        setForm((p) => ({ ...p, items: p.items.filter((_, i) => i !== idx) }))
+                      }
+                      title="Remove line"
+                    >
+                      <Icon name="x" size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Discount (%)</label>
+              <input type="number" min="0" max="50" className="input" value={form.discountPercent} onChange={(e) => setForm({ ...form, discountPercent: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">GST Rate (%)</label>
+              <select className="select" value={form.gstRate} onChange={(e) => setForm({ ...form, gstRate: e.target.value })}>
+                <option value={18}>18% GST</option>
+                <option value={28}>28% GST</option>
+                <option value={12}>12% GST</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Valid Until</label>
+              <input type="date" className="input" value={form.validUntil} onChange={(e) => setForm({ ...form, validUntil: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Status</label>
+              <select className="select" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                <option value="Sent">Sent</option>
+                <option value="Draft">Draft</option>
+                <option value="Approved">Approved</option>
+              </select>
+            </div>
+            <div className="form-group full">
+              <label className="form-label">Terms &amp; Conditions</label>
+              <textarea rows={4} className="textarea" value={form.terms} onChange={(e) => setForm({ ...form, terms: e.target.value })} />
+            </div>
+            <div className="form-group full card" style={{ padding: 12, background: 'var(--bg-surface-2)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span>Taxable: <strong className="mono">{formatINR(formCalc.taxable)}</strong></span>
+                <span>
+                  {formCalc.isIntraState
+                    ? `CGST + SGST: ${formatINR(formCalc.totalTax)}`
+                    : `IGST: ${formatINR(formCalc.igst)}`}
+                </span>
+                <span>Total Quote: <strong className="mono" style={{ color: 'var(--accent)' }}>{formatINR(formCalc.grandTotal)}</strong></span>
+              </div>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {showExcelModal && (
+        <ExcelQuoteModal onClose={() => setShowExcelModal(false)} />
+      )}
+
+      {/* Printable AB ENTERPRISE Quotation PDF Modal */}
+      {previewQtn && (
+        <Modal
+          large
+          title={`Quotation Preview — ${previewQtn.quotationNumber}`}
+          onClose={() => setPreviewQtn(null)}
+          footer={
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => setPreviewQtn(null)}>Close</button>
+              <button type="button" className="btn btn-primary" onClick={() => window.print()}>
+                <Icon name="printer" size={15} /> Print / Save PDF
+              </button>
+            </>
+          }
+        >
+          {(() => {
+            const t = calcTotals(previewQtn);
+            return (
+              <div className="print-doc print-area">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #0f172a', paddingBottom: 10 }}>
+                  <BrandLogo variant="print" />
+                  <div style={{ textAlign: 'right', fontSize: 12 }}>
+                    <div style={{ fontWeight: 700, color: '#0369a1', fontSize: 15 }}>QUOTATION</div>
+                    <div className="mono" style={{ fontWeight: 700 }}>QUOTE NO : {previewQtn.quotationNumber}</div>
+                    <div>Date : {formatDate(previewQtn.date)}</div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 10, fontSize: 11.5, padding: '8px 0', borderBottom: '1px solid #cbd5e1' }}>
+                  <div>
+                    <div><strong>Address:</strong> {COMPANY_INFO.address}</div>
+                    <div><strong>Email:</strong> {COMPANY_INFO.email} · <strong>M:</strong> {COMPANY_INFO.phones}</div>
+                    <div><strong>OUR GSTIN:</strong> <span className="mono">{COMPANY_INFO.gstin}</span></div>
+                  </div>
+                  <div>
+                    <div><strong>To:</strong> {t.cust?.companyName}</div>
+                    <div><strong>Site Name:</strong> {previewQtn.siteName || t.cust?.address}</div>
+                    <div><strong>Client GSTIN:</strong> <span className="mono">{t.cust?.gstNumber}</span> ({t.cust?.state})</div>
+                  </div>
+                </div>
+
+                <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 12.5, padding: '6px 0', background: '#f8fafc', border: '1px solid #cbd5e1', marginTop: 10 }}>
+                  {previewQtn.partName} ({previewQtn.drawingNumber})
+                </div>
+
+                {groupedPreviewSections.map((grp) => {
+                  const secSupplyTotal = grp.lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.supplyRate || 0), 0);
+                  const secInstaTotal = grp.lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.instaRate || 0), 0);
+                  const secSubTotal = secSupplyTotal + secInstaTotal;
+                  const secGst = Math.round((secSubTotal * Number(previewQtn.gstRate || 18)) / 100 * 100) / 100;
+                  return (
+                    <div key={grp.section} style={{ marginTop: 10 }}>
+                      <div style={{ background: '#e2e8f0', padding: '5px 8px', fontWeight: 700, fontSize: 12, textAlign: 'center', border: '1px solid #cbd5e1', borderBottom: 'none' }}>
+                        {grp.section}
+                      </div>
+                      <table style={{ marginTop: 0 }}>
+                        <thead>
+                          <tr>
+                            <th style={{ width: 34 }}>NO</th>
+                            <th>DESCRIPTION</th>
+                            <th>SIZE</th>
+                            <th style={{ textAlign: 'right' }}>QTY</th>
+                            <th>UNIT</th>
+                            <th style={{ textAlign: 'right' }}>SUPPLY RATE</th>
+                            <th style={{ textAlign: 'right' }}>INSTA RATE</th>
+                            <th style={{ textAlign: 'right' }}>SUPPLY TOTAL</th>
+                            <th style={{ textAlign: 'right' }}>INSTA TOTAL</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {grp.lines.map((line, i) => {
+                            const supTot = Number(line.qty || 0) * Number(line.supplyRate || 0);
+                            const insTot = Number(line.qty || 0) * Number(line.instaRate || 0);
+                            return (
+                              <tr key={i}>
+                                <td>{i + 1}</td>
+                                <td>{line.description}</td>
+                                <td className="mono">{line.size}</td>
+                                <td className="mono" style={{ textAlign: 'right' }}>{line.qty}</td>
+                                <td>{line.unit}</td>
+                                <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(line.supplyRate)}</td>
+                                <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(line.instaRate)}</td>
+                                <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(supTot)}</td>
+                                <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(insTot)}</td>
+                              </tr>
+                            );
+                          })}
+                          <tr>
+                            <td colSpan={7} style={{ textAlign: 'right', fontWeight: 700 }}>Sub Total ({grp.section})</td>
+                            <td colSpan={2} className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
+                              {formatINRDecimal(secSubTotal)}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td colSpan={7} style={{ textAlign: 'right' }}>GST {previewQtn.gstRate}%</td>
+                            <td colSpan={2} className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(secGst)}</td>
+                          </tr>
+                          <tr style={{ background: '#f8fafc' }}>
+                            <td colSpan={7} style={{ textAlign: 'right', fontWeight: 700 }}>TOTAL ({grp.section})</td>
+                            <td colSpan={2} className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
+                              {formatINRDecimal(secSubTotal + secGst)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginTop: 12, gap: 16 }}>
+                  <div style={{ flex: 1, fontSize: 11, whiteSpace: 'pre-line', border: '1px solid #cbd5e1', padding: 10 }}>
+                    <strong>TERMS &amp; CONDITIONS :</strong>
+                    <div style={{ marginTop: 4 }}>{previewQtn.terms}</div>
+                  </div>
+                  <div style={{ width: 290, fontSize: 12, border: '1px solid #cbd5e1', padding: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <span>Grand Taxable Value:</span><strong className="mono">{formatINRDecimal(t.taxable)}</strong>
+                    </div>
+                    {t.isIntraState ? (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                          <span>CGST ({t.cgstRate}%):</span><span className="mono">{formatINRDecimal(t.cgst)}</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                          <span>SGST ({t.sgstRate}%):</span><span className="mono">{formatINRDecimal(t.sgst)}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                        <span>IGST ({t.igstRate}%):</span><span className="mono">{formatINRDecimal(t.igst)}</span>
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '2px solid #0f172a', paddingTop: 6, fontSize: 14, fontWeight: 700 }}>
+                      <span>GRAND TOTAL:</span><span className="mono">{formatINRDecimal(t.grandTotal)}</span>
+                    </div>
+                    <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px dashed #cbd5e1', fontSize: 11 }}>
+                      <strong>BANK DETAILS</strong>
+                      <div>{COMPANY_INFO.bankName}</div>
+                      <div>A/C NO: <span className="mono">{COMPANY_INFO.accountNumber}</span></div>
+                      <div>IFSC: <span className="mono">{COMPANY_INFO.ifsc}</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </Modal>
+      )}
+    </div>
+  );
+}

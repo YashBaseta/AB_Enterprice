@@ -1,0 +1,20 @@
+{
+  "name": "ab-enterprise-hvac-erp",
+  "private": true,
+  "version": "1.0.0",
+  "description": "AB ENTERPRISE - Complete Air Conditioning & HVAC Management ERP",
+  "type": "module",
+  "scripts": {
+    "dev": "node -r ./scripts/crypto-polyfill.cjs ./node_modules/vite/bin/vite.js",
+    "build": "node -r ./scripts/crypto-polyfill.cjs ./node_modules/vite/bin/vite.js build",
+    "preview": "node -r ./scripts/crypto-polyfill.cjs ./node_modules/vite/bin/vite.js preview"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^5.4.11"
+  }
+}

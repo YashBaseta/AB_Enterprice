@@ -1,7 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
-const { pool, initDatabase, DEFAULT_ROLES } = require('./db');
+const { pool, initDatabase, checkDatabase, DEFAULT_ROLES } = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -1083,11 +1083,16 @@ app.post('/api/reset', withTx(async (_req, client) => {
   return await fetchBootstrapData(client);
 }));
 
+const KEEP_ALIVE_INTERVAL_MS = Number(process.env.DB_KEEPALIVE_INTERVAL_MS) || 12 * 60 * 60 * 1000;
+
 initDatabase()
   .then(() => {
     app.listen(PORT, () => {
       console.log(`AB ENTERPRISE HVAC API listening on http://localhost:${PORT}`);
     });
+    // Periodic keep-alive query so free-tier PostgreSQL (e.g. Supabase) does not pause from inactivity
+    const keepAliveTimer = setInterval(checkDatabase, KEEP_ALIVE_INTERVAL_MS);
+    keepAliveTimer.unref();
   })
   .catch((err) => {
     console.error('Failed to initialize PostgreSQL database:', err.message);

@@ -12,6 +12,21 @@ const pool = new Pool({
   ssl: useSsl ? { rejectUnauthorized: false } : false
 });
 
+pool.on('error', (err) => {
+  console.error('Unexpected PostgreSQL pool error:', err.message);
+});
+
+async function checkDatabase() {
+  try {
+    await pool.query('SELECT 1');
+    console.log('Database is active');
+    return true;
+  } catch (error) {
+    console.error('Database check failed:', error);
+    return false;
+  }
+}
+
 const DEFAULT_ROLES = [
   {
     id: 'role-owner',
@@ -74,4 +89,4 @@ async function initDatabase() {
   }
 }
 
-module.exports = { pool, initDatabase, DEFAULT_ROLES };
+module.exports = { pool, initDatabase, checkDatabase, DEFAULT_ROLES };

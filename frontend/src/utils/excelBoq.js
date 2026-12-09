@@ -461,6 +461,7 @@ export function detectBoqMapping(grid) {
 
 function escapeXml(str) {
   return String(str ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -522,14 +523,29 @@ function setCellTextValue(doc, sheetDataEl, rowNumber, colIdx, textVal) {
   cellEl.appendChild(isEl);
 }
 
-function buildMinimalXlsx(rowsMatrix) {
+function sanitizeSheetName(name, usedNames) {
+  const cleaned = String(name || 'Sheet')
+    .replace(/[\\/?*[\]:]/g, ' ')
+    .trim()
+    .slice(0, 31) || 'Sheet';
+  let candidate = cleaned;
+  let counter = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    const suffix = ` ${counter++}`;
+    candidate = `${cleaned.slice(0, 31 - suffix.length)}${suffix}`;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function buildWorksheetXml(rowsMatrix) {
   const nsMain = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const rowsXml = rowsMatrix
     .map((row, rIdx) => {
       const cellsXml = row
         .map((val, cIdx) => {
           const ref = `${colIndexToLetter(cIdx)}${rIdx + 1}`;
-          if (typeof val === 'number' && !Number.isNaN(val)) {
+          if (typeof val === 'number' && Number.isFinite(val)) {
             return `<c r="${ref}"><v>${val}</v></c>`;
           }
           return `<c r="${ref}" t="inlineStr"><is><t>${escapeXml(val)}</t></is></c>`;
@@ -539,29 +555,64 @@ function buildMinimalXlsx(rowsMatrix) {
     })
     .join('');
 
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="${nsMain}"><sheetData>${rowsXml}</sheetData></worksheet>`;
+}
+
+/**
+ * Builds an .xlsx Blob from one or more `{ name, rows }` worksheet definitions.
+ */
+export function buildWorkbookXlsx(sheets) {
+  const nsMain = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const usedNames = new Set();
+  const normalized = (sheets || []).map((s, idx) => ({
+    name: sanitizeSheetName(s.name || `Sheet${idx + 1}`, usedNames),
+    rows: Array.isArray(s.rows) && s.rows.length > 0 ? s.rows : [['No records']]
+  }));
+
   const entries = new Map();
+  const overridesXml = normalized
+    .map(
+      (_, i) =>
+        `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    )
+    .join('');
   entries.set(
     '[Content_Types].xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${overridesXml}</Types>`
   );
   entries.set(
     '_rels/.rels',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`
   );
+
+  const sheetsXml = normalized
+    .map((s, i) => `<sheet name="${escapeXml(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
+    .join('');
   entries.set(
     'xl/workbook.xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${nsMain}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Quoted BOQ" sheetId="1" r:id="rId1"/></sheets></workbook>`
-  );
-  entries.set(
-    'xl/_rels/workbook.xml.rels',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`
-  );
-  entries.set(
-    'xl/worksheets/sheet1.xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="${nsMain}"><sheetData>${rowsXml}</sheetData></worksheet>`
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${nsMain}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheetsXml}</sheets></workbook>`
   );
 
+  const relsXml = normalized
+    .map(
+      (_, i) =>
+        `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`
+    )
+    .join('');
+  entries.set(
+    'xl/_rels/workbook.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relsXml}</Relationships>`
+  );
+
+  normalized.forEach((s, i) => {
+    entries.set(`xl/worksheets/sheet${i + 1}.xml`, buildWorksheetXml(s.rows));
+  });
+
   return buildZipBlob(entries);
+}
+
+function buildMinimalXlsx(rowsMatrix) {
+  return buildWorkbookXlsx([{ name: 'Quoted BOQ', rows: rowsMatrix }]);
 }
 
 /**
@@ -660,7 +711,7 @@ export function exportQuotedExcel({ parsedWorkbook, sheetIndex, mapping, boqRows
   return outName;
 }
 
-function triggerDownload(blob, filename) {
+export function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

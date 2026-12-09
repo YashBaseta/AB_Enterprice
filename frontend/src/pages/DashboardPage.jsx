@@ -4,8 +4,10 @@ import { DonutBreakdown, RevenueExpenseChart, Sparkline } from '../components/Ch
 import { Icon } from '../components/Icons';
 import { ExcelQuoteModal } from '../components/ExcelQuoteModal';
 import { formatDate, formatINR, getStatusBadgeClass, isJobDelayed } from '../utils/formatters';
+import { exportAllErpToExcel } from '../utils/exportAllExcel';
 
 export function DashboardPage({ onOpenQuotation }) {
+  const erp = useErp();
   const {
     computed,
     jobs,
@@ -16,10 +18,20 @@ export function DashboardPage({ onOpenQuotation }) {
     setActivePage,
     canAccess,
     currentUser,
-    currentRole
-  } = useErp();
+    currentRole,
+    addToast
+  } = erp;
 
   const [showExcelModal, setShowExcelModal] = useState(false);
+
+  const handleExportAllExcel = () => {
+    try {
+      const { filename, sheetCount } = exportAllErpToExcel(erp);
+      addToast(`Exported ${sheetCount} sheets to ${filename}`, 'success');
+    } catch (err) {
+      addToast(err?.message || 'Failed to export Excel workbook', 'error');
+    }
+  };
 
   const revSeries = computed.monthlySeries.map((m) => m.revenue);
   const expSeries = computed.monthlySeries.map((m) => m.expense);
@@ -226,6 +238,15 @@ export function DashboardPage({ onOpenQuotation }) {
               + Proforma / Bill
             </button>
           )}
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ borderColor: 'var(--emerald)', color: 'var(--emerald)' }}
+            onClick={handleExportAllExcel}
+            title="Export all ERP data (Summary, Customers, Quotes, Jobs, AMC, Invoices, Inventory, Expenses & Logs) as Excel (.xlsx)"
+          >
+            <Icon name="download" size={15} /> Export All Excel
+          </button>
         </div>
       </div>
 

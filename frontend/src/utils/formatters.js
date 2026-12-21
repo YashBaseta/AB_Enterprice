@@ -30,7 +30,8 @@ export const WORKSHOP_STATE = 'Gujarat';
 export const HVAC_BUSINESS_LINES = [
   'AC Sales & Installation',
   'Commercial HVAC Project',
-  'Repair, Maintenance & AMC'
+  'Repair, Maintenance & AMC',
+  'HVAC & Material Trading'
 ];
 
 export const JOB_STATUSES = [

@@ -174,15 +174,14 @@ export function ExcelQuoteModal({ onClose, onSaved }) {
     addToast(`Downloaded filled Excel: ${outName}`, 'success');
   };
 
-  const handleSaveQuotation = (e) => {
-    e.preventDefault();
+  const saveExcelQuotation = (targetStatus) => {
     const activeRows = boqRows.filter((r) => r.included && !r.isHeaderOrSection);
     if (activeRows.length === 0) {
       addToast('Please select at least one BOQ row to save as Quotation.', 'warning');
       return;
     }
     const custId = ensureCustomerId();
-    if (!custId) {
+    if (!custId && targetStatus !== 'Draft') {
       addToast('Please select or enter a Customer Name first.', 'warning');
       return;
     }
@@ -199,7 +198,7 @@ export function ExcelQuoteModal({ onClose, onSaved }) {
 
     const totalQty = items.reduce((s, it) => s + it.qty, 0);
     const qtn = addQuotation({
-      customerId: custId,
+      customerId: custId || '',
       siteName: meta.siteName,
       businessLine: meta.businessLine,
       partName: meta.partName || `Customer BOQ (${parsedWorkbook?.fileName || 'Excel'})`,
@@ -211,12 +210,17 @@ export function ExcelQuoteModal({ onClose, onSaved }) {
       gstRate: Number(meta.gstRate),
       validUntil: meta.validUntil,
       terms: COMPANY_INFO.defaultTerms,
-      status: 'Sent',
+      status: targetStatus,
       items
     });
 
     onSaved?.(qtn);
     onClose();
+  };
+
+  const handleSaveQuotation = (e) => {
+    e.preventDefault();
+    saveExcelQuotation('Sent');
   };
 
   return (
@@ -241,6 +245,14 @@ export function ExcelQuoteModal({ onClose, onSaved }) {
               <>
                 <button type="button" className="btn btn-secondary" onClick={handleExportExcel}>
                   <Icon name="download" size={15} /> Download Filled Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ borderColor: 'var(--blue)', color: 'var(--blue)' }}
+                  onClick={() => saveExcelQuotation('Draft')}
+                >
+                  Save as Draft
                 </button>
                 <button type="submit" form="excel-boq-form" className="btn btn-primary">
                   Save Quotation in ERP

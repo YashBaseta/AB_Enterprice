@@ -369,9 +369,10 @@ export function exportAllErpToExcel(erp) {
     ),
     makeSheet(
       'Users',
-      ['User ID', 'Name', 'Email', 'Role', 'Phone', 'Shift', 'Status'],
+      ['Code', 'User ID', 'Name', 'Email', 'Role', 'Phone', 'Shift', 'Status'],
       users.map((u) => [
         u.id,
+        u.username || u.id,
         u.name,
         u.email,
         roleMap.get(u.roleId) || u.roleId || '',

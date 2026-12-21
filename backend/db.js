@@ -1,6 +1,28 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { Pool } = require('pg');
+
+const DEFAULT_ADMIN_USERNAME = process.env.ADMIN_USER_ID || 'AB_Enterprise';
+const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Ab@enterprise#123';
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  if (!storedHash.startsWith('scrypt:')) return false;
+  const parts = storedHash.split(':');
+  if (parts.length !== 3) return false;
+  const [, salt, hashHex] = parts;
+  const derived = crypto.scryptSync(String(password), salt, 64);
+  const storedBuf = Buffer.from(hashHex, 'hex');
+  if (derived.length !== storedBuf.length) return false;
+  return crypto.timingSafeEqual(derived, storedBuf);
+}
 
 const connectionString = process.env.DATABASE_URL;
 const useSsl =
@@ -82,11 +104,51 @@ async function initDatabase() {
   const userRes = await pool.query('SELECT COUNT(*)::int AS cnt FROM users');
   if (userRes.rows[0].cnt === 0) {
     await pool.query(
-      `INSERT INTO users (id, name, email, role_id, phone, shift, status, password_hint)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      ['USR-01', 'Admin', 'abenterprise2605@gmail.com', 'role-owner', '7817878915', 'General', 'Active', 'admin123']
+      `INSERT INTO users (id, username, name, email, role_id, phone, shift, status, password_hash, password_hint)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '')`,
+      [
+        'USR-01',
+        DEFAULT_ADMIN_USERNAME,
+        'Admin',
+        'abenterprise2605@gmail.com',
+        'role-owner',
+        '7817878915',
+        'General',
+        'Active',
+        hashPassword(DEFAULT_ADMIN_PASSWORD)
+      ]
     );
+  } else {
+    const existingUsers = await pool.query(
+      'SELECT id, username, email, password_hash, password_hint FROM users'
+    );
+    for (const u of existingUsers.rows) {
+      if (u.id === 'USR-01') {
+        const needsAdminUpgrade =
+          !u.username ||
+          !u.password_hash ||
+          u.password_hint === 'admin123' ||
+          u.password_hint === 'demo123';
+        if (needsAdminUpgrade) {
+          await pool.query(
+            `UPDATE users
+             SET username = $1, password_hash = $2, password_hint = ''
+             WHERE id = 'USR-01'`,
+            [DEFAULT_ADMIN_USERNAME, hashPassword(DEFAULT_ADMIN_PASSWORD)]
+          );
+        }
+      } else if (!u.username || !u.password_hash) {
+        const nextUsername = u.username || u.email || u.id;
+        const nextHash = u.password_hash || hashPassword(u.password_hint || DEFAULT_ADMIN_PASSWORD);
+        await pool.query(
+          `UPDATE users
+           SET username = $1, password_hash = $2, password_hint = ''
+           WHERE id = $3`,
+          [nextUsername, nextHash, u.id]
+        );
+      }
+    }
   }
 }
 
-module.exports = { pool, initDatabase, checkDatabase, DEFAULT_ROLES };
+module.exports = { pool, initDatabase, checkDatabase, DEFAULT_ROLES, hashPassword, verifyPassword };

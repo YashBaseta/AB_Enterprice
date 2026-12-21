@@ -52,13 +52,14 @@ export const INITIAL_ROLES = [
 export const INITIAL_USERS = [
   {
     id: 'USR-01',
+    username: 'AB_Enterprise',
     name: 'Admin',
     email: 'abenterprise2605@gmail.com',
     roleId: 'role-owner',
     phone: '7817878915',
     shift: 'General',
     status: 'Active',
-    passwordHint: 'admin123'
+    passwordHash: 'sha256:ab_erp_v1:5d92d4cb132c5ee6c3f47ad0ab7bd797433bb93e1b72cd317112213c3b0b42d2'
   }
 ];
 

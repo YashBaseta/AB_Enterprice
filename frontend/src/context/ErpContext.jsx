@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   INITIAL_AMC_CONTRACTS,
   INITIAL_AUDIT_LOGS,
@@ -24,6 +24,7 @@ import {
 } from '../data/seedData';
 import { COMPANY_INFO, computeGstSplit, isJobDelayed, nextCode, todayISO } from '../utils/formatters';
 import { api } from '../utils/api';
+import { hashLocalPassword, normalizeLocalUsers, verifyLocalPassword } from '../utils/auth';
 
 const ErpContext = createContext(null);
 
@@ -46,6 +47,7 @@ export function getInvoiceTaxable(inv) {
 }
 
 const STORAGE_KEY = 'ab_enterprise_erp_v1';
+const AUTH_SESSION_KEY = 'ab_enterprise_auth_session_v1';
 
 function loadLocalSnapshot() {
   try {
@@ -56,17 +58,65 @@ function loadLocalSnapshot() {
   }
 }
 
+function loadAuthSession() {
+  try {
+    const raw = window.sessionStorage.getItem(AUTH_SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveAuthSession(user) {
+  try {
+    if (!user) {
+      window.sessionStorage.removeItem(AUTH_SESSION_KEY);
+    } else {
+      window.sessionStorage.setItem(
+        AUTH_SESSION_KEY,
+        JSON.stringify({
+          id: user.id,
+          username: user.username,
+          name: user.name,
+          email: user.email,
+          roleId: user.roleId,
+          phone: user.phone || '',
+          shift: user.shift || 'General',
+          status: user.status || 'Active'
+        })
+      );
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function ErpProvider({ children }) {
   const savedLocal = useMemo(() => loadLocalSnapshot(), []);
+  const initialUsers = useMemo(() => {
+    const normalized = normalizeLocalUsers(savedLocal?.users);
+    return normalized.length ? normalized : INITIAL_USERS;
+  }, [savedLocal]);
+  const savedSession = useMemo(() => loadAuthSession(), []);
+  const restoredUser = useMemo(() => {
+    if (!savedSession?.id || savedSession.status === 'Inactive') return null;
+    const localMatch = initialUsers.find((u) => u.id === savedSession.id);
+    if (localMatch) {
+      return localMatch.status === 'Active' ? localMatch : null;
+    }
+    return savedSession.roleId ? savedSession : null;
+  }, [savedSession, initialUsers]);
+
   const [theme, setTheme] = useState('dark');
   const [activePage, setActivePage] = useState('dashboard');
   const [selectedGlobalEntity, setSelectedGlobalEntity] = useState(null);
   const [backendConnected, setBackendConnected] = useState(false);
+  const backendProbeRef = useRef(null);
 
   const [roles, setRoles] = useState(savedLocal?.roles?.length ? savedLocal.roles : INITIAL_ROLES);
-  const [users, setUsers] = useState(savedLocal?.users?.length ? savedLocal.users : INITIAL_USERS);
-  const [currentUser, setCurrentUser] = useState((savedLocal?.users?.length ? savedLocal.users : INITIAL_USERS)[0]);
-  const [isAuthenticated, setIsAuthenticated] = useState(true);
+  const [users, setUsers] = useState(initialUsers);
+  const [currentUser, setCurrentUser] = useState(restoredUser);
+  const [isAuthenticated, setIsAuthenticated] = useState(Boolean(restoredUser));
 
   const [customers, setCustomers] = useState(savedLocal?.customers || INITIAL_CUSTOMERS);
   const [suppliers, setSuppliers] = useState(savedLocal?.suppliers || INITIAL_SUPPLIERS);
@@ -105,7 +155,7 @@ export function ErpProvider({ children }) {
     if (Array.isArray(data.roles) && data.roles.length > 0) setRoles(data.roles);
     if (Array.isArray(data.users) && data.users.length > 0) {
       setUsers(data.users);
-      setCurrentUser((prev) => data.users.find((u) => u.id === prev?.id) || data.users[0]);
+      setCurrentUser((prev) => (prev ? data.users.find((u) => u.id === prev.id) || prev : null));
     }
     setCustomers(data.customers || []);
     setSuppliers(data.suppliers || []);
@@ -129,20 +179,48 @@ export function ErpProvider({ children }) {
 
   useEffect(() => {
     let mounted = true;
-    api
-      .get('/bootstrap', 2500)
-      .then((data) => {
-        if (!mounted) return;
-        applyBootstrap(data);
-        setBackendConnected(true);
-      })
-      .catch(() => {
-        if (mounted) setBackendConnected(false);
-      });
+    if (restoredUser) {
+      const probe = api
+        .get('/bootstrap', 4000)
+        .then((data) => {
+          if (!mounted) return false;
+          applyBootstrap(data);
+          setBackendConnected(true);
+          const matched = (data?.users || []).find(
+            (u) => u.id === restoredUser.id && u.status === 'Active'
+          );
+          if (!matched) {
+            saveAuthSession(null);
+            setCurrentUser(null);
+            setIsAuthenticated(false);
+          } else {
+            setCurrentUser(matched);
+            saveAuthSession(matched);
+          }
+          return true;
+        })
+        .catch(() => {
+          if (mounted) setBackendConnected(false);
+          return false;
+        });
+      backendProbeRef.current = probe;
+    } else {
+      const probe = api
+        .get('/health', 3000)
+        .then(() => {
+          if (mounted) setBackendConnected(true);
+          return true;
+        })
+        .catch(() => {
+          if (mounted) setBackendConnected(false);
+          return false;
+        });
+      backendProbeRef.current = probe;
+    }
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [restoredUser]);
 
   useEffect(() => {
     if (backendConnected) return;
@@ -200,7 +278,7 @@ export function ErpProvider({ children }) {
   ]);
 
   const currentRole = useMemo(
-    () => roles.find((r) => r.id === currentUser?.roleId) || roles[0],
+    () => (currentUser ? roles.find((r) => r.id === currentUser.roleId) || roles[0] : null),
     [roles, currentUser]
   );
 
@@ -210,7 +288,7 @@ export function ErpProvider({ children }) {
   );
 
   const canAccess = (moduleId) => {
-    if (!currentRole) return false;
+    if (!isAuthenticated || !currentRole) return false;
     return currentRole.permissions.includes(moduleId);
   };
 
@@ -244,25 +322,79 @@ export function ErpProvider({ children }) {
   };
 
   // Auth actions
-  const loginAsUser = (userId) => {
-    const found = users.find((u) => u.id === userId);
-    if (!found || found.status !== 'Active') {
-      addToast('User account is inactive or not found.', 'error');
-      return false;
+  const loginWithCredentials = async (userIdInput, passwordInput) => {
+    const cleanUserId = String(userIdInput || '').trim();
+    const rawPassword = String(passwordInput || '');
+    if (!cleanUserId || !rawPassword) {
+      return { ok: false, error: 'Please enter both User ID and password.' };
+    }
+
+    let isBackendLive = backendConnected;
+    if (!isBackendLive && backendProbeRef.current) {
+      try {
+        isBackendLive = await backendProbeRef.current;
+      } catch {
+        isBackendLive = false;
+      }
+    }
+
+    if (isBackendLive) {
+      try {
+        const res = await api.post('/auth/login', {
+          userId: cleanUserId,
+          password: rawPassword
+        });
+        const authedUser = res?.user;
+        if (!authedUser) {
+          return { ok: false, error: 'Authentication failed. Please try again.' };
+        }
+        const boot = await api.get('/bootstrap', 6000);
+        applyBootstrap(boot);
+        setBackendConnected(true);
+        setCurrentUser(authedUser);
+        setIsAuthenticated(true);
+        saveAuthSession(authedUser);
+        const role = (boot?.roles || roles).find((r) => r.id === authedUser.roleId);
+        if (role && !role.permissions.includes(activePage)) {
+          setActivePage(role.permissions[0] || 'dashboard');
+        }
+        addToast(`Signed in as ${authedUser.name} (${role?.name || 'Staff'})`, 'success');
+        return { ok: true, user: authedUser };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Invalid User ID or password.' };
+      }
+    }
+
+    const found = users.find(
+      (u) => String(u.username || '').trim().toLowerCase() === cleanUserId.toLowerCase()
+    );
+    if (!found || !verifyLocalPassword(rawPassword, found)) {
+      return { ok: false, error: 'Invalid User ID or password.' };
+    }
+    if (found.status !== 'Active') {
+      return { ok: false, error: 'This user account is inactive. Contact Owner / Admin.' };
     }
     setCurrentUser(found);
     setIsAuthenticated(true);
+    saveAuthSession(found);
     const role = roles.find((r) => r.id === found.roleId);
     if (role && !role.permissions.includes(activePage)) {
       setActivePage(role.permissions[0] || 'dashboard');
     }
-    logAudit('Authentication', 'User Login', `Signed in as ${found.name} (${role?.name})`, found);
-    addToast(`Signed in as ${found.name} (${role?.name})`, 'success');
-    return true;
+    logAudit('Authentication', 'User Login', `Signed in as ${found.username} (${role?.name})`, found);
+    addToast(`Signed in as ${found.name} (${role?.name || 'Staff'})`, 'success');
+    return { ok: true, user: found };
   };
 
   const logout = () => {
-    logAudit('Authentication', 'User Logout', `Signed out ${currentUser?.name}`);
+    if (currentUser) {
+      if (backendConnected) {
+        api.post('/auth/logout', { actor: actorPayload }).catch(() => {});
+      }
+      logAudit('Authentication', 'User Logout', `Signed out ${currentUser.username || currentUser.name}`);
+    }
+    saveAuthSession(null);
+    setCurrentUser(null);
     setIsAuthenticated(false);
   };
 
@@ -282,20 +414,93 @@ export function ErpProvider({ children }) {
     addToast('Role module permissions updated', 'success');
   };
 
-  const addUser = (payload) => {
-    const id = nextCode('USR-', users, 'id');
-    const newUser = { id, status: 'Active', passwordHint: 'demo123', ...payload };
-    setUsers((prev) => [...prev, newUser]);
-    if (backendConnected) {
-      api
-        .post('/users', { ...payload, actor: actorPayload })
-        .then(({ item }) => {
-          if (item) setUsers((prev) => prev.map((u) => (u.id === id ? item : u)));
-        })
-        .catch((e) => syncError(e));
+  const addUser = async (payload) => {
+    const cleanUsername = String(payload.username || '').trim();
+    const cleanPassword = String(payload.password || '');
+    const cleanName = String(payload.name || '').trim();
+    const cleanEmail = String(payload.email || '').trim();
+
+    if (!cleanUsername || !cleanName || !cleanEmail) {
+      addToast('User ID, full name, and email are required.', 'error');
+      return false;
     }
-    logAudit('Users & Roles', 'User Created', `Added staff user ${newUser.name}`);
-    addToast(`Added user ${newUser.name}`, 'success');
+    if (cleanPassword.length < 6) {
+      addToast('Password must be at least 6 characters.', 'error');
+      return false;
+    }
+    const dup = users.find(
+      (u) => String(u.username || '').trim().toLowerCase() === cleanUsername.toLowerCase()
+    );
+    if (dup) {
+      addToast(`User ID "${cleanUsername}" already exists.`, 'warning');
+      return false;
+    }
+
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/users', {
+          ...payload,
+          username: cleanUsername,
+          name: cleanName,
+          email: cleanEmail,
+          password: cleanPassword,
+          actor: actorPayload
+        });
+        if (item) setUsers((prev) => [...prev, item]);
+        logAudit('Users & Roles', 'User Created', `Added staff user ${cleanName} (${cleanUsername})`);
+        addToast(`Added user ${cleanName} (${cleanUsername})`, 'success');
+        return true;
+      } catch (e) {
+        syncError(e, 'Failed to create user');
+        return false;
+      }
+    }
+
+    const id = nextCode('USR-', users, 'id');
+    const newUser = {
+      id,
+      username: cleanUsername,
+      name: cleanName,
+      email: cleanEmail,
+      roleId: payload.roleId,
+      phone: payload.phone || '',
+      shift: payload.shift || 'General',
+      status: 'Active',
+      passwordHash: hashLocalPassword(cleanPassword)
+    };
+    setUsers((prev) => [...prev, newUser]);
+    logAudit('Users & Roles', 'User Created', `Added staff user ${cleanName} (${cleanUsername})`);
+    addToast(`Added user ${cleanName} (${cleanUsername})`, 'success');
+    return true;
+  };
+
+  const updateUserPassword = async (userId, newPassword) => {
+    const cleanPassword = String(newPassword || '');
+    if (cleanPassword.length < 6) {
+      addToast('Password must be at least 6 characters.', 'error');
+      return false;
+    }
+    if (backendConnected) {
+      try {
+        await api.patch(`/users/${userId}/password`, {
+          password: cleanPassword,
+          actor: actorPayload
+        });
+        logAudit('Users & Roles', 'Password Updated', `Updated password for ${userId}`);
+        addToast('Staff password updated successfully', 'success');
+        return true;
+      } catch (e) {
+        syncError(e, 'Failed to update password');
+        return false;
+      }
+    }
+
+    setUsers((prev) =>
+      prev.map((u) => (u.id === userId ? { ...u, passwordHash: hashLocalPassword(cleanPassword) } : u))
+    );
+    logAudit('Users & Roles', 'Password Updated', `Updated password for ${userId}`);
+    addToast('Staff password updated successfully', 'success');
+    return true;
   };
 
   const toggleUserStatus = (userId) => {
@@ -661,11 +866,44 @@ export function ErpProvider({ children }) {
     };
     setQuotations((prev) => [qtn, ...prev]);
     if (backendConnected) {
-      api.post('/quotations', { ...qtn, actor: actorPayload }).catch((e) => syncError(e));
+      api
+        .post('/quotations', { ...qtn, actor: actorPayload })
+        .then(({ item }) => {
+          if (item && item.id !== quotationNumber) {
+            setQuotations((prev) => [item, ...prev.filter((q) => q.id !== quotationNumber && q.id !== item.id)]);
+          }
+        })
+        .catch((e) => syncError(e));
     }
-    logAudit('Quotations', 'Quotation Created', `Created ${quotationNumber} for ${payload.partName}`);
-    addToast(`Quotation ${quotationNumber} created`, 'success');
+    logAudit('Quotations', qtn.status === 'Draft' ? 'Draft Saved' : 'Quotation Created', `${qtn.status === 'Draft' ? 'Saved draft' : 'Created'} ${quotationNumber} for ${payload.partName}`);
+    addToast(
+      qtn.status === 'Draft'
+        ? `Quotation ${quotationNumber} saved as draft`
+        : `Quotation ${quotationNumber} created`,
+      'success'
+    );
     return qtn;
+  };
+
+  const updateQuotation = (id, payload) => {
+    setQuotations((prev) => prev.map((q) => (q.id === id ? { ...q, ...payload } : q)));
+    if (backendConnected) {
+      api
+        .put(`/quotations/${id}`, { ...payload, actor: actorPayload })
+        .then(({ item }) => {
+          if (item) {
+            setQuotations((prev) => prev.map((q) => (q.id === id ? item : q)));
+          }
+        })
+        .catch((e) => syncError(e));
+    }
+    logAudit('Quotations', payload.status === 'Draft' ? 'Draft Saved' : 'Quotation Updated', `Updated ${id} (${payload.partName || ''})`);
+    addToast(
+      payload.status === 'Draft'
+        ? `Quotation ${id} saved as draft`
+        : `Quotation ${id} updated`,
+      'success'
+    );
   };
 
   const updateQuotationStatus = (id, status) => {
@@ -1075,7 +1313,7 @@ export function ErpProvider({ children }) {
     };
   }, [invoices, customers, suppliers, expenses, jobs, stockTransactions, toolingLogs, materials, tooling, amcContracts]);
 
-  const resetDemoData = () => {
+  const resetWorkspaceData = () => {
     if (backendConnected) {
       api
         .post('/reset', {})
@@ -1088,6 +1326,7 @@ export function ErpProvider({ children }) {
     }
     setRoles(INITIAL_ROLES);
     setUsers(INITIAL_USERS);
+    setCurrentUser((prev) => (prev ? INITIAL_USERS[0] : null));
     setCustomers(INITIAL_CUSTOMERS);
     setSuppliers(INITIAL_SUPPLIERS);
     setAmcContracts(INITIAL_AMC_CONTRACTS);
@@ -1129,11 +1368,12 @@ export function ErpProvider({ children }) {
         currentUser,
         currentRole,
         isAuthenticated,
-        loginAsUser,
+        loginWithCredentials,
         logout,
         canAccess,
         toggleRolePermission,
         addUser,
+        updateUserPassword,
         toggleUserStatus,
         customers,
         addCustomer,
@@ -1166,6 +1406,7 @@ export function ErpProvider({ children }) {
         addProductionEntry,
         quotations,
         addQuotation,
+        updateQuotation,
         updateQuotationStatus,
         convertQuotationToJob,
         invoices,
@@ -1183,7 +1424,7 @@ export function ErpProvider({ children }) {
         addToast,
         dismissToast,
         computed,
-        resetDemoData
+        resetWorkspaceData
       }}
     >
       {children}

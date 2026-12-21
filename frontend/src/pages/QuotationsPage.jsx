@@ -14,6 +14,10 @@ import {
   HVAC_BUSINESS_LINES
 } from '../utils/formatters';
 
+const BOQ_SECTIONS = ['HIGH SIDE', 'LOW SIDE', 'EQUIPMENT', 'AMC', 'TRADING'];
+const BOQ_UNITS = ['NOS', 'RMT', 'LOT', 'SET'];
+const TRADING_BUSINESS_LINE = 'HVAC & Material Trading';
+
 const EMPTY_LINE = {
   section: 'HIGH SIDE',
   description: '',
@@ -24,20 +28,30 @@ const EMPTY_LINE = {
   instaRate: 5500
 };
 
+function createEmptyLine(businessLine) {
+  if (businessLine === TRADING_BUSINESS_LINE) {
+    return { ...EMPTY_LINE, section: 'TRADING', size: '-', instaRate: 0 };
+  }
+  return { ...EMPTY_LINE };
+}
+
 export function QuotationsPage({ launchMode, onClearLaunchMode }) {
   const {
     quotations,
     customers,
     addCustomer,
     addQuotation,
+    updateQuotation,
     updateQuotationStatus,
     convertQuotationToJob,
+    addToast,
     setActivePage
   } = useErp();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [showModal, setShowModal] = useState(false);
+  const [editingQtnId, setEditingQtnId] = useState(null);
   const [showExcelModal, setShowExcelModal] = useState(false);
   const [previewQtn, setPreviewQtn] = useState(null);
 
@@ -50,8 +64,8 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
     state: 'Gujarat'
   });
 
-  const [form, setForm] = useState({
-    customerId: customers[0]?.id || '',
+  const buildDefaultForm = (customerId = customers[0]?.id || '') => ({
+    customerId,
     siteName: '',
     businessLine: HVAC_BUSINESS_LINES[1],
     partName: '',
@@ -65,17 +79,67 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
     items: [{ ...EMPTY_LINE }]
   });
 
+  const [form, setForm] = useState(() => buildDefaultForm());
+
+  const openCreateModal = () => {
+    setEditingQtnId(null);
+    setForm(buildDefaultForm(customers[0]?.id || ''));
+    setShowQuickCust(customers.length === 0);
+    setShowModal(true);
+  };
+
+  const openEditModal = (qtn) => {
+    const normalizedItems =
+      Array.isArray(qtn.items) && qtn.items.length > 0
+        ? qtn.items.map((it) => ({
+            section: it.section || 'HIGH SIDE',
+            description: it.description || '',
+            size: it.size || '',
+            qty: Number(it.qty || 1),
+            unit: it.unit || 'NOS',
+            supplyRate: Number(it.supplyRate ?? it.rate ?? 0),
+            instaRate: Number(it.instaRate || 0)
+          }))
+        : [
+            {
+              section: qtn.businessLine === TRADING_BUSINESS_LINE ? 'TRADING' : 'HIGH SIDE',
+              description: qtn.partName || '',
+              size: qtn.materialGrade || '-',
+              qty: Number(qtn.quantity || 1),
+              unit: 'NOS',
+              supplyRate: Number(qtn.rate || 0),
+              instaRate: 0
+            }
+          ];
+
+    setEditingQtnId(qtn.id);
+    setShowQuickCust(false);
+    setForm({
+      customerId: qtn.customerId || customers[0]?.id || '',
+      siteName: qtn.siteName || '',
+      businessLine: qtn.businessLine || HVAC_BUSINESS_LINES[1],
+      partName: qtn.partName || '',
+      drawingNumber: qtn.drawingNumber || 'HVAC BOQ Offer',
+      materialGrade: qtn.materialGrade || 'VRF / CHW / Split System',
+      discountPercent: Number(qtn.discountPercent || 0),
+      gstRate: Number(qtn.gstRate || 18),
+      validUntil: qtn.validUntil || '2026-12-23',
+      terms: qtn.terms || COMPANY_INFO.defaultTerms,
+      status: qtn.status || 'Sent',
+      items: normalizedItems
+    });
+    setShowModal(true);
+  };
+
   useEffect(() => {
     if (launchMode === 'manual') {
-      setForm((prev) => ({ ...prev, customerId: prev.customerId || customers[0]?.id || '' }));
-      setShowQuickCust(customers.length === 0);
-      setShowModal(true);
+      openCreateModal();
       onClearLaunchMode?.();
     } else if (launchMode === 'excel') {
       setShowExcelModal(true);
       onClearLaunchMode?.();
     }
-  }, [launchMode, onClearLaunchMode, customers]);
+  }, [launchMode, onClearLaunchMode]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -105,12 +169,54 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
   const updateLine = (idx, key, value) => {
     setForm((prev) => ({
       ...prev,
-      items: prev.items.map((it, i) => (i === idx ? { ...it, [key]: value } : it))
+      items: prev.items.map((it, i) => {
+        if (i !== idx) return it;
+        if (key === 'section' && value === 'TRADING') {
+          const isDefaultInsta = Number(it.instaRate) === EMPTY_LINE.instaRate;
+          return {
+            ...it,
+            section: value,
+            instaRate: isDefaultInsta ? 0 : it.instaRate
+          };
+        }
+        return { ...it, [key]: value };
+      })
     }));
   };
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
+  const handleBusinessLineChange = (nextVertical) => {
+    setForm((prev) => {
+      const isTrading = nextVertical === TRADING_BUSINESS_LINE;
+      const nextDrawing =
+        isTrading && prev.drawingNumber === 'HVAC BOQ Offer'
+          ? 'HVAC Trading Offer'
+          : !isTrading && prev.drawingNumber === 'HVAC Trading Offer'
+            ? 'HVAC BOQ Offer'
+            : prev.drawingNumber;
+      const nextItems = prev.items.map((it) => {
+        if (it.description.trim()) return it;
+        if (isTrading) {
+          return {
+            ...it,
+            section: 'TRADING',
+            instaRate: Number(it.instaRate) === EMPTY_LINE.instaRate ? 0 : it.instaRate
+          };
+        }
+        if (it.section === 'TRADING' && Number(it.instaRate) === 0) {
+          return { ...it, section: 'HIGH SIDE', instaRate: EMPTY_LINE.instaRate };
+        }
+        return it;
+      });
+      return {
+        ...prev,
+        businessLine: nextVertical,
+        drawingNumber: nextDrawing,
+        items: nextItems
+      };
+    });
+  };
+
+  const saveQuotation = (targetStatus, allowIncomplete = false) => {
     let targetCustomerId = form.customerId;
     if ((showQuickCust || !targetCustomerId) && quickCust.companyName.trim()) {
       const created = addCustomer({
@@ -122,10 +228,14 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
       });
       targetCustomerId = created.id;
     }
-    if (!targetCustomerId) return;
+    if (!targetCustomerId && !allowIncomplete) {
+      addToast('Please select or enter a Customer Name first.', 'warning');
+      return;
+    }
 
     const cleanedItems = form.items.map((it) => ({
       ...it,
+      description: it.description || (allowIncomplete ? 'Draft Line Item' : ''),
       qty: Number(it.qty || 1),
       supplyRate: Number(it.supplyRate || 0),
       instaRate: Number(it.instaRate || 0)
@@ -133,23 +243,31 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
     const totalLineQty = cleanedItems.reduce((s, it) => s + it.qty, 0);
     const totalGross = cleanedItems.reduce((s, it) => s + it.qty * (it.supplyRate + it.instaRate), 0);
 
-    addQuotation({
+    const payload = {
       ...form,
-      customerId: targetCustomerId,
+      customerId: targetCustomerId || '',
+      partName: form.partName.trim() || (allowIncomplete ? 'Untitled Draft Quotation' : ''),
+      status: targetStatus,
       items: cleanedItems,
       quantity: totalLineQty || 1,
       rate: totalGross,
       discountPercent: Number(form.discountPercent),
       gstRate: Number(form.gstRate)
-    });
+    };
+
+    if (editingQtnId) {
+      updateQuotation(editingQtnId, payload);
+    } else {
+      addQuotation(payload);
+    }
     setShowModal(false);
-    setForm((prev) => ({
-      ...prev,
-      customerId: targetCustomerId,
-      siteName: '',
-      partName: '',
-      items: [{ ...EMPTY_LINE }]
-    }));
+    setEditingQtnId(null);
+    setForm(buildDefaultForm(targetCustomerId || customers[0]?.id || ''));
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    saveQuotation(form.status || 'Sent', false);
   };
 
   const formCalc = calcTotals(form);
@@ -204,11 +322,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => {
-              setForm((prev) => ({ ...prev, customerId: prev.customerId || customers[0]?.id || '' }));
-              setShowQuickCust(customers.length === 0);
-              setShowModal(true);
-            }}
+            onClick={openCreateModal}
           >
             <Icon name="plus" size={16} /> + Manual Quotation
           </button>
@@ -258,9 +372,9 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                       <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Valid: {formatDate(qtn.validUntil)}</div>
                     </td>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{t.cust?.companyName}</div>
+                      <div style={{ fontWeight: 600 }}>{t.cust?.companyName || 'Unassigned Customer'}</div>
                       <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                        {qtn.siteName || t.cust?.state}
+                        {qtn.siteName || t.cust?.state || '—'}
                       </div>
                     </td>
                     <td>
@@ -281,9 +395,21 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                     </td>
                     <td className="text-right">
                       <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditModal(qtn)}>
+                          Edit
+                        </button>
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPreviewQtn(qtn)}>
                           Quote PDF
                         </button>
+                        {qtn.status === 'Draft' && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => updateQuotationStatus(qtn.id, 'Sent')}
+                          >
+                            Mark Sent
+                          </button>
+                        )}
                         {qtn.status === 'Sent' && (
                           <button
                             type="button"
@@ -322,16 +448,38 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
         </div>
       </div>
 
-      {/* Create Manual Quotation Modal */}
+      {/* Create / Edit Manual Quotation Modal */}
       {showModal && (
         <Modal
           large
-          title="Create New HVAC BOQ Quotation"
-          onClose={() => setShowModal(false)}
+          title={editingQtnId ? `Edit Quotation — ${editingQtnId}` : 'Create New HVAC BOQ Quotation'}
+          onClose={() => {
+            setShowModal(false);
+            setEditingQtnId(null);
+          }}
           footer={
             <>
-              <button type="button" className="btn btn-secondary" onClick={() => setShowModal(false)}>Cancel</button>
-              <button type="submit" form="qtn-form" className="btn btn-primary">Create Quotation</button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowModal(false);
+                  setEditingQtnId(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ borderColor: 'var(--blue)', color: 'var(--blue)' }}
+                onClick={() => saveQuotation('Draft', true)}
+              >
+                Save as Draft
+              </button>
+              <button type="submit" form="qtn-form" className="btn btn-primary">
+                {editingQtnId ? 'Save Changes' : 'Create Quotation'}
+              </button>
             </>
           }
         >
@@ -373,7 +521,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
               <select
                 className="select"
                 value={form.businessLine}
-                onChange={(e) => setForm({ ...form, businessLine: e.target.value })}
+                onChange={(e) => handleBusinessLineChange(e.target.value)}
               >
                 {HVAC_BUSINESS_LINES.map((b) => (
                   <option key={b} value={b}>{b}</option>
@@ -412,11 +560,17 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
             {/* Line Items */}
             <div className="form-group full">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <label className="form-label" style={{ margin: 0 }}>BOQ Line Items (Supply + Installation)</label>
+                <label className="form-label" style={{ margin: 0 }}>
+                  {form.businessLine === TRADING_BUSINESS_LINE
+                    ? 'Trading Line Items (Supply / Unit Rate)'
+                    : 'BOQ Line Items (Supply + Installation)'}
+                </label>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => setForm((p) => ({ ...p, items: [...p.items, { ...EMPTY_LINE }] }))}
+                  onClick={() =>
+                    setForm((p) => ({ ...p, items: [...p.items, createEmptyLine(p.businessLine)] }))
+                  }
                 >
                   + Add Line Item
                 </button>
@@ -433,15 +587,21 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                     }}
                   >
                     <select className="select" value={it.section} onChange={(e) => updateLine(idx, 'section', e.target.value)}>
-                      <option value="HIGH SIDE">HIGH SIDE</option>
-                      <option value="LOW SIDE">LOW SIDE</option>
-                      <option value="EQUIPMENT">EQUIPMENT</option>
-                      <option value="AMC">AMC</option>
+                      {BOQ_SECTIONS.map((sec) => (
+                        <option key={sec} value={sec}>{sec}</option>
+                      ))}
+                      {it.section && !BOQ_SECTIONS.includes(it.section) && (
+                        <option value={it.section}>{it.section}</option>
+                      )}
                     </select>
                     <input
                       className="input"
                       required
-                      placeholder="SITC of 4 Way 1.5 TR Cassette..."
+                      placeholder={
+                        it.section === 'TRADING'
+                          ? 'Supply of AC Unit / Copper / Material...'
+                          : 'SITC of 4 Way 1.5 TR Cassette...'
+                      }
                       value={it.description}
                       onChange={(e) => updateLine(idx, 'description', e.target.value)}
                     />
@@ -460,10 +620,12 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                       onChange={(e) => updateLine(idx, 'qty', e.target.value)}
                     />
                     <select className="select" value={it.unit} onChange={(e) => updateLine(idx, 'unit', e.target.value)}>
-                      <option value="NOS">NOS</option>
-                      <option value="RMT">RMT</option>
-                      <option value="LOT">LOT</option>
-                      <option value="SET">SET</option>
+                      {BOQ_UNITS.map((u) => (
+                        <option key={u} value={u}>{u}</option>
+                      ))}
+                      {it.unit && !BOQ_UNITS.includes(it.unit) && (
+                        <option value={it.unit}>{it.unit}</option>
+                      )}
                     </select>
                     <input
                       type="number"
@@ -519,6 +681,8 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                 <option value="Sent">Sent</option>
                 <option value="Draft">Draft</option>
                 <option value="Approved">Approved</option>
+                {editingQtnId && <option value="Rejected">Rejected</option>}
+                {form.status === 'Converted' && <option value="Converted">Converted</option>}
               </select>
             </div>
             <div className="form-group full">
@@ -552,6 +716,17 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
           onClose={() => setPreviewQtn(null)}
           footer={
             <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  const target = previewQtn;
+                  setPreviewQtn(null);
+                  openEditModal(target);
+                }}
+              >
+                Edit Quotation
+              </button>
               <button type="button" className="btn btn-secondary" onClick={() => setPreviewQtn(null)}>Close</button>
               <button type="button" className="btn btn-primary" onClick={() => window.print()}>
                 <Icon name="printer" size={15} /> Print / Save PDF
@@ -566,7 +741,9 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #0f172a', paddingBottom: 10 }}>
                   <BrandLogo variant="print" />
                   <div style={{ textAlign: 'right', fontSize: 12 }}>
-                    <div style={{ fontWeight: 700, color: '#0369a1', fontSize: 15 }}>QUOTATION</div>
+                    <div style={{ fontWeight: 700, color: '#0369a1', fontSize: 15 }}>
+                      {previewQtn.status === 'Draft' ? 'QUOTATION (DRAFT)' : 'QUOTATION'}
+                    </div>
                     <div className="mono" style={{ fontWeight: 700 }}>QUOTE NO : {previewQtn.quotationNumber}</div>
                     <div>Date : {formatDate(previewQtn.date)}</div>
                   </div>
@@ -579,7 +756,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                     <div><strong>OUR GSTIN:</strong> <span className="mono">{COMPANY_INFO.gstin}</span></div>
                   </div>
                   <div>
-                    <div><strong>To:</strong> {t.cust?.companyName}</div>
+                    <div><strong>To:</strong> {t.cust?.companyName || 'Unassigned Customer'}</div>
                     <div><strong>Site Name:</strong> {previewQtn.siteName || t.cust?.address}</div>
                     <div><strong>Client GSTIN:</strong> <span className="mono">{t.cust?.gstNumber}</span> ({t.cust?.state})</div>
                   </div>
@@ -594,6 +771,9 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                   const secInstaTotal = grp.lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.instaRate || 0), 0);
                   const secSubTotal = secSupplyTotal + secInstaTotal;
                   const secGst = Math.round((secSubTotal * Number(previewQtn.gstRate || 18)) / 100 * 100) / 100;
+                  const isTradingOnlySection = grp.section === 'TRADING' && secInstaTotal === 0;
+                  const summaryLabelSpan = isTradingOnlySection ? 6 : 7;
+                  const summaryValueSpan = isTradingOnlySection ? 1 : 2;
                   return (
                     <div key={grp.section} style={{ marginTop: 10 }}>
                       <div style={{ background: '#e2e8f0', padding: '5px 8px', fontWeight: 700, fontSize: 12, textAlign: 'center', border: '1px solid #cbd5e1', borderBottom: 'none' }}>
@@ -607,10 +787,19 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                             <th>SIZE</th>
                             <th style={{ textAlign: 'right' }}>QTY</th>
                             <th>UNIT</th>
-                            <th style={{ textAlign: 'right' }}>SUPPLY RATE</th>
-                            <th style={{ textAlign: 'right' }}>INSTA RATE</th>
-                            <th style={{ textAlign: 'right' }}>SUPPLY TOTAL</th>
-                            <th style={{ textAlign: 'right' }}>INSTA TOTAL</th>
+                            {isTradingOnlySection ? (
+                              <>
+                                <th style={{ textAlign: 'right' }}>RATE</th>
+                                <th style={{ textAlign: 'right' }}>TOTAL</th>
+                              </>
+                            ) : (
+                              <>
+                                <th style={{ textAlign: 'right' }}>SUPPLY RATE</th>
+                                <th style={{ textAlign: 'right' }}>INSTA RATE</th>
+                                <th style={{ textAlign: 'right' }}>SUPPLY TOTAL</th>
+                                <th style={{ textAlign: 'right' }}>INSTA TOTAL</th>
+                              </>
+                            )}
                           </tr>
                         </thead>
                         <tbody>
@@ -624,26 +813,35 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                                 <td className="mono">{line.size}</td>
                                 <td className="mono" style={{ textAlign: 'right' }}>{line.qty}</td>
                                 <td>{line.unit}</td>
-                                <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(line.supplyRate)}</td>
-                                <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(line.instaRate)}</td>
-                                <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(supTot)}</td>
-                                <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(insTot)}</td>
+                                {isTradingOnlySection ? (
+                                  <>
+                                    <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(line.supplyRate)}</td>
+                                    <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(supTot)}</td>
+                                  </>
+                                ) : (
+                                  <>
+                                    <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(line.supplyRate)}</td>
+                                    <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(line.instaRate)}</td>
+                                    <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(supTot)}</td>
+                                    <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(insTot)}</td>
+                                  </>
+                                )}
                               </tr>
                             );
                           })}
                           <tr>
-                            <td colSpan={7} style={{ textAlign: 'right', fontWeight: 700 }}>Sub Total ({grp.section})</td>
-                            <td colSpan={2} className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
+                            <td colSpan={summaryLabelSpan} style={{ textAlign: 'right', fontWeight: 700 }}>Sub Total ({grp.section})</td>
+                            <td colSpan={summaryValueSpan} className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
                               {formatINRDecimal(secSubTotal)}
                             </td>
                           </tr>
                           <tr>
-                            <td colSpan={7} style={{ textAlign: 'right' }}>GST {previewQtn.gstRate}%</td>
-                            <td colSpan={2} className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(secGst)}</td>
+                            <td colSpan={summaryLabelSpan} style={{ textAlign: 'right' }}>GST {previewQtn.gstRate}%</td>
+                            <td colSpan={summaryValueSpan} className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(secGst)}</td>
                           </tr>
                           <tr style={{ background: '#f8fafc' }}>
-                            <td colSpan={7} style={{ textAlign: 'right', fontWeight: 700 }}>TOTAL ({grp.section})</td>
-                            <td colSpan={2} className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
+                            <td colSpan={summaryLabelSpan} style={{ textAlign: 'right', fontWeight: 700 }}>TOTAL ({grp.section})</td>
+                            <td colSpan={summaryValueSpan} className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
                               {formatINRDecimal(secSubTotal + secGst)}
                             </td>
                           </tr>

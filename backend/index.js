@@ -1,7 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
-const { pool, initDatabase, checkDatabase, DEFAULT_ROLES } = require('./db');
+const { pool, initDatabase, checkDatabase, DEFAULT_ROLES, hashPassword, verifyPassword } = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -44,13 +44,13 @@ async function writeAudit(client, moduleName, action, details, actor = {}) {
 
 const mapUser = (r) => ({
   id: r.id,
+  username: r.username || r.email || r.id,
   name: r.name,
   email: r.email,
   roleId: r.role_id,
   phone: r.phone,
   shift: r.shift,
-  status: r.status,
-  passwordHint: r.password_hint
+  status: r.status
 });
 
 const mapCustomer = (r) => ({
@@ -397,16 +397,93 @@ app.get('/api/bootstrap', async (_req, res) => {
   }
 });
 
+// Authentication
+app.post('/api/auth/login', withTx(async (req, client) => {
+  const userId = String(req.body?.userId || '').trim();
+  const password = String(req.body?.password || '');
+  if (!userId || !password) {
+    throw Object.assign(new Error('User ID and password are required.'), { statusCode: 400 });
+  }
+  const { rows } = await client.query(
+    `SELECT * FROM users WHERE LOWER(TRIM(COALESCE(username, ''))) = LOWER($1) LIMIT 1`,
+    [userId]
+  );
+  const user = rows[0];
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    throw Object.assign(new Error('Invalid User ID or password.'), { statusCode: 401 });
+  }
+  if (user.status !== 'Active') {
+    throw Object.assign(new Error('This user account is inactive. Contact Owner / Admin.'), { statusCode: 403 });
+  }
+  const roleRes = await client.query('SELECT * FROM roles WHERE id = $1', [user.role_id]);
+  const roleName = roleRes.rows[0]?.name || 'Staff';
+  await writeAudit(client, 'Authentication', 'User Login', `Signed in as ${user.username} (${roleName})`, {
+    user: user.name,
+    role: roleName
+  });
+  return { user: mapUser(user) };
+}));
+
+app.post('/api/auth/logout', withTx(async (req, client) => {
+  const actor = req.body?.actor || {};
+  await writeAudit(client, 'Authentication', 'User Logout', `Signed out ${actor.user || 'user'}`, actor);
+  return { ok: true };
+}));
+
 // Users & Roles
 app.post('/api/users', withTx(async (req, client) => {
-  const { name, email, roleId, phone = '', shift = 'General', actor } = req.body;
+  const {
+    username,
+    password,
+    name,
+    email,
+    roleId,
+    phone = '',
+    shift = 'General',
+    actor
+  } = req.body;
+  const cleanUsername = String(username || '').trim();
+  const cleanName = String(name || '').trim();
+  const cleanEmail = String(email || '').trim();
+  const cleanPassword = String(password || '');
+
+  if (!cleanUsername || !cleanName || !cleanEmail) {
+    throw Object.assign(new Error('User ID, name, and email are required.'), { statusCode: 400 });
+  }
+  if (cleanPassword.length < 6) {
+    throw Object.assign(new Error('Password must be at least 6 characters.'), { statusCode: 400 });
+  }
+
+  const dup = await client.query(
+    `SELECT id FROM users WHERE LOWER(TRIM(COALESCE(username, ''))) = LOWER($1)`,
+    [cleanUsername]
+  );
+  if (dup.rows[0]) {
+    throw Object.assign(new Error(`User ID "${cleanUsername}" already exists.`), { statusCode: 409 });
+  }
+
   const id = await nextCode(client, 'USR-', 'users', 'id');
   const { rows } = await client.query(
-    `INSERT INTO users (id, name, email, role_id, phone, shift, status, password_hint)
-     VALUES ($1, $2, $3, $4, $5, $6, 'Active', 'demo123') RETURNING *`,
-    [id, name, email, roleId, phone, shift]
+    `INSERT INTO users (id, username, name, email, role_id, phone, shift, status, password_hash, password_hint)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'Active', $8, '') RETURNING *`,
+    [id, cleanUsername, cleanName, cleanEmail, roleId, phone, shift, hashPassword(cleanPassword)]
   );
-  await writeAudit(client, 'Users & Roles', 'User Created', `Added staff user ${name}`, actor);
+  await writeAudit(client, 'Users & Roles', 'User Created', `Added staff user ${cleanName} (${cleanUsername})`, actor);
+  return { item: mapUser(rows[0]) };
+}));
+
+app.patch('/api/users/:id/password', withTx(async (req, client) => {
+  const { id } = req.params;
+  const cleanPassword = String(req.body?.password || '');
+  if (cleanPassword.length < 6) {
+    throw Object.assign(new Error('Password must be at least 6 characters.'), { statusCode: 400 });
+  }
+  const { rows } = await client.query(
+    `UPDATE users SET password_hash = $1, password_hint = '' WHERE id = $2 RETURNING *`,
+    [hashPassword(cleanPassword), id]
+  );
+  if (!rows[0]) throw Object.assign(new Error('User not found'), { statusCode: 404 });
+  await writeAudit(client, 'Users & Roles', 'Password Updated', `Updated password for ${rows[0].username || id}`, req.body?.actor);
   return { item: mapUser(rows[0]) };
 }));
 
@@ -508,10 +585,10 @@ app.post('/api/quotations', withTx(async (req, client) => {
     [
       qNum,
       todayISO(),
-      p.customerId,
+      p.customerId || null,
       p.siteName || '',
       p.businessLine || 'Commercial HVAC Project',
-      p.partName,
+      p.partName || 'Untitled Draft Quotation',
       p.drawingNumber || '',
       p.materialGrade || '',
       Number(p.quantity || 1),
@@ -534,6 +611,52 @@ app.patch('/api/quotations/:id/status', withTx(async (req, client) => {
   const { rows } = await client.query('UPDATE quotations SET status = $1 WHERE id = $2 RETURNING *', [status, id]);
   if (!rows[0]) throw Object.assign(new Error('Quotation not found'), { statusCode: 404 });
   await writeAudit(client, 'Quotations', 'Status Updated', `${id} marked ${status}`, actor);
+  return { item: mapQuotation(rows[0]) };
+}));
+
+app.put('/api/quotations/:id', withTx(async (req, client) => {
+  const { id } = req.params;
+  const p = req.body;
+  const existingRes = await client.query('SELECT * FROM quotations WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Quotation not found'), { statusCode: 404 });
+
+  const { rows } = await client.query(
+    `UPDATE quotations SET
+      customer_id = $1,
+      site_name = $2,
+      business_line = $3,
+      part_name = $4,
+      drawing_number = $5,
+      material_grade = $6,
+      quantity = $7,
+      rate = $8,
+      discount_percent = $9,
+      gst_rate = $10,
+      valid_until = $11,
+      status = $12,
+      terms = $13,
+      items = $14
+     WHERE id = $15 RETURNING *`,
+    [
+      p.customerId === '' ? null : (p.customerId ?? existing.customer_id),
+      p.siteName ?? existing.site_name,
+      p.businessLine || existing.business_line,
+      p.partName || existing.part_name || 'Untitled Draft Quotation',
+      p.drawingNumber ?? existing.drawing_number,
+      p.materialGrade ?? existing.material_grade,
+      Number(p.quantity ?? existing.quantity),
+      Number(p.rate ?? existing.rate),
+      Number(p.discountPercent ?? existing.discount_percent),
+      Number(p.gstRate ?? existing.gst_rate),
+      p.validUntil ?? existing.valid_until,
+      p.status || existing.status,
+      p.terms ?? existing.terms,
+      JSON.stringify(Array.isArray(p.items) ? p.items : existing.items || []),
+      id
+    ]
+  );
+  await writeAudit(client, 'Quotations', 'Quotation Updated', `Updated ${id} (${p.partName || existing.part_name})`, p.actor);
   return { item: mapQuotation(rows[0]) };
 }));
 

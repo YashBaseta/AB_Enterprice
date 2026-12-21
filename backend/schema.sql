@@ -9,14 +9,23 @@ CREATE TABLE IF NOT EXISTS roles (
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
+  username TEXT UNIQUE,
   name TEXT NOT NULL,
   email TEXT NOT NULL,
   role_id TEXT REFERENCES roles(id),
   phone TEXT DEFAULT '',
   shift TEXT DEFAULT 'General',
   status TEXT DEFAULT 'Active',
-  password_hint TEXT DEFAULT 'demo123'
+  password_hash TEXT NOT NULL DEFAULT '',
+  password_hint TEXT DEFAULT ''
 );
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ALTER COLUMN password_hint SET DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower
+  ON users (LOWER(username))
+  WHERE username IS NOT NULL AND username <> '';
 
 CREATE TABLE IF NOT EXISTS customers (
   id TEXT PRIMARY KEY,

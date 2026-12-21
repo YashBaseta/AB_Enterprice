@@ -12,9 +12,6 @@ export function Layout({ children }) {
     setActivePage,
     currentUser,
     currentRole,
-    users,
-    roles,
-    loginAsUser,
     logout,
     canAccess,
     computed,
@@ -25,7 +22,7 @@ export function Layout({ children }) {
     materials,
     toasts,
     dismissToast,
-    resetDemoData
+    resetWorkspaceData
   } = useErp();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -166,7 +163,7 @@ export function Layout({ children }) {
             type="button"
             className="icon-btn"
             onClick={logout}
-            title="Sign Out / Login Screen"
+            title="Sign Out"
           >
             <Icon name="logout" size={16} />
           </button>
@@ -233,36 +230,21 @@ export function Layout({ children }) {
           <div className="topbar-right">
             <span
               className={`badge desktop-only ${backendConnected ? 'badge-emerald' : 'badge-neutral'}`}
-              title={backendConnected ? 'Connected to Node.js + PostgreSQL backend' : 'Running in local browser memory (start server/ to persist to PostgreSQL)'}
+              title={backendConnected ? 'Connected to Node.js + PostgreSQL backend' : 'Running in local browser memory (start backend/ to persist to PostgreSQL)'}
             >
               {backendConnected ? 'PostgreSQL Live' : 'Local Session'}
             </span>
-            <div className="desktop-only" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Role:</span>
-              <select
-                className="select"
-                style={{ width: 'auto', padding: '6px 10px', fontSize: 12.5 }}
-                value={currentUser?.id || ''}
-                onChange={(e) => loginAsUser(e.target.value)}
-                title="Switch active staff role to test RBAC"
-              >
-                {users
-                  .filter((u) => u.status === 'Active')
-                  .map((u) => {
-                    const r = roles.find((rl) => rl.id === u.roleId);
-                    return (
-                      <option key={u.id} value={u.id}>
-                        {u.name} ({r?.name})
-                      </option>
-                    );
-                  })}
-              </select>
-            </div>
+            <span
+              className="badge badge-cyan desktop-only"
+              title={`Signed in as ${currentUser?.username || currentUser?.name}`}
+            >
+              {currentUser?.username || currentUser?.name} · {currentRole?.name}
+            </span>
 
             <button
               type="button"
               className="icon-btn"
-              onClick={resetDemoData}
+              onClick={resetWorkspaceData}
               title="Reset Workspace Data"
             >
               <Icon name="refresh" size={16} />

@@ -11,6 +11,7 @@ export function UsersPage() {
     roles,
     currentRole,
     addUser,
+    updateUserPassword,
     toggleUserStatus,
     toggleRolePermission,
     auditLogs
@@ -18,13 +19,21 @@ export function UsersPage() {
 
   const [tab, setTab] = useState('users');
   const [showUserModal, setShowUserModal] = useState(false);
+  const [savingUser, setSavingUser] = useState(false);
   const [form, setForm] = useState({
+    username: '',
+    password: '',
     name: '',
     email: '',
     roleId: roles[4]?.id || 'role-operator',
     phone: '',
     shift: 'Day Shift'
   });
+  const [pwUser, setPwUser] = useState(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwError, setPwError] = useState('');
+  const [savingPw, setSavingPw] = useState(false);
 
   const isOwner = currentRole?.id === 'role-owner';
 
@@ -61,7 +70,8 @@ export function UsersPage() {
           <table className="table">
             <thead>
               <tr>
-                <th>ID</th>
+                <th>Code</th>
+                <th>User ID</th>
                 <th>Employee Name</th>
                 <th>Email & Phone</th>
                 <th>Assigned Role</th>
@@ -76,6 +86,7 @@ export function UsersPage() {
                 return (
                   <tr key={u.id}>
                     <td className="mono">{u.id}</td>
+                    <td className="mono" style={{ fontWeight: 600 }}>{u.username || u.id}</td>
                     <td style={{ fontWeight: 600 }}>{u.name}</td>
                     <td>
                       <div>{u.email}</div>
@@ -85,9 +96,25 @@ export function UsersPage() {
                     <td>{u.shift}</td>
                     <td><span className={`badge ${getStatusBadgeClass(u.status)}`}>{u.status}</span></td>
                     <td className="text-right">
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => toggleUserStatus(u.id)}>
-                        {u.status === 'Active' ? 'Deactivate' : 'Activate'}
-                      </button>
+                      <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end' }}>
+                        {isOwner && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => {
+                              setPwUser(u);
+                              setNewPassword('');
+                              setConfirmPassword('');
+                              setPwError('');
+                            }}
+                          >
+                            Reset Password
+                          </button>
+                        )}
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => toggleUserStatus(u.id)}>
+                          {u.status === 'Active' ? 'Deactivate' : 'Activate'}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -102,7 +129,7 @@ export function UsersPage() {
           <div className="card-header">
             <h3 className="card-title">Module Access Matrix</h3>
             <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              {isOwner ? 'Click any checkbox to toggle live module access per role' : 'Read-only (Switch to Owner / Admin to edit)'}
+              {isOwner ? 'Click any checkbox to toggle live module access per role' : 'Read-only (Owner / Admin access required to edit)'}
             </span>
           </div>
           <div className="table-wrap">
@@ -182,19 +209,59 @@ export function UsersPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowUserModal(false)}>Cancel</button>
-              <button type="submit" form="user-form" className="btn btn-primary">Create User</button>
+              <button type="submit" form="user-form" className="btn btn-primary" disabled={savingUser}>
+                {savingUser ? 'Creating...' : 'Create User'}
+              </button>
             </>
           }
         >
           <form
             id="user-form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              addUser(form);
-              setShowUserModal(false);
+              setSavingUser(true);
+              try {
+                const ok = await addUser(form);
+                if (ok) {
+                  setForm({
+                    username: '',
+                    password: '',
+                    name: '',
+                    email: '',
+                    roleId: roles[4]?.id || 'role-operator',
+                    phone: '',
+                    shift: 'Day Shift'
+                  });
+                  setShowUserModal(false);
+                }
+              } finally {
+                setSavingUser(false);
+              }
             }}
             className="form-grid"
           >
+            <div className="form-group">
+              <label className="form-label">User ID (Login) *</label>
+              <input
+                className="input"
+                placeholder="e.g. ramesh_site"
+                required
+                value={form.username}
+                onChange={(e) => setForm({ ...form, username: e.target.value })}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Password *</label>
+              <input
+                type="password"
+                className="input"
+                minLength={6}
+                placeholder="Min 6 characters"
+                required
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+              />
+            </div>
             <div className="form-group">
               <label className="form-label">Full Name *</label>
               <input className="input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -220,6 +287,82 @@ export function UsersPage() {
                 <option value="Day Shift">Day Shift</option>
                 <option value="Night Shift">Night Shift</option>
               </select>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {pwUser && (
+        <Modal
+          title={`Reset Password — ${pwUser.username || pwUser.name}`}
+          onClose={() => setPwUser(null)}
+          footer={
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => setPwUser(null)}>Cancel</button>
+              <button type="submit" form="reset-pw-form" className="btn btn-primary" disabled={savingPw}>
+                {savingPw ? 'Updating...' : 'Update Password'}
+              </button>
+            </>
+          }
+        >
+          <form
+            id="reset-pw-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setPwError('');
+              if (newPassword.length < 6) {
+                setPwError('Password must be at least 6 characters.');
+                return;
+              }
+              if (newPassword !== confirmPassword) {
+                setPwError('Passwords do not match.');
+                return;
+              }
+              setSavingPw(true);
+              try {
+                const ok = await updateUserPassword(pwUser.id, newPassword);
+                if (ok) setPwUser(null);
+              } finally {
+                setSavingPw(false);
+              }
+            }}
+            className="form-grid"
+          >
+            {pwError && (
+              <div
+                className="form-group full"
+                style={{
+                  padding: '9px 12px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--rose-soft)',
+                  color: 'var(--rose)',
+                  fontSize: 13
+                }}
+              >
+                {pwError}
+              </div>
+            )}
+            <div className="form-group">
+              <label className="form-label">New Password *</label>
+              <input
+                type="password"
+                className="input"
+                minLength={6}
+                required
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Confirm Password *</label>
+              <input
+                type="password"
+                className="input"
+                minLength={6}
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
             </div>
           </form>
         </Modal>

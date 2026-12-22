@@ -5,7 +5,7 @@ import { BrandLogo } from './BrandLogo';
 import { COMPANY_INFO } from '../utils/formatters';
 
 export function LoginScreen() {
-  const { loginWithCredentials, theme, toggleTheme } = useErp();
+  const { loginWithCredentials, backendConnected, backendChecking, refreshFromBackend, theme, toggleTheme } = useErp();
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -145,13 +145,27 @@ export function LoginScreen() {
             borderTop: '1px solid var(--border)',
             display: 'flex',
             alignItems: 'center',
-            gap: 7,
+            justifyContent: 'space-between',
+            gap: 8,
+            flexWrap: 'wrap',
             fontSize: 12,
             color: 'var(--text-muted)'
           }}
         >
-          <Icon name="lock" size={14} />
-          <span>Authorized AB ENTERPRISE staff access only</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Icon name="lock" size={14} />
+            <span>Authorized AB ENTERPRISE staff access only</span>
+          </span>
+          <span
+            className={`badge ${backendConnected ? 'badge-emerald' : backendChecking ? 'badge-amber' : 'badge-rose'}`}
+            style={{ cursor: !backendConnected && !backendChecking ? 'pointer' : 'default' }}
+            onClick={() => {
+              if (!backendConnected && !backendChecking) refreshFromBackend();
+            }}
+            title={backendConnected ? 'Connected to PostgreSQL' : 'Click to retry database connection'}
+          >
+            {backendConnected ? 'PostgreSQL Live' : backendChecking ? 'Connecting DB...' : 'DB Offline (Retry)'}
+          </span>
         </div>
       </div>
     </div>

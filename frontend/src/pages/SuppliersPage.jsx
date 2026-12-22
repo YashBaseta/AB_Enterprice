@@ -12,7 +12,8 @@ export function SuppliersPage() {
     addSupplier,
     addPurchaseOrder,
     receivePurchaseOrder,
-    paySupplier
+    paySupplier,
+    addToast
   } = useErp();
 
   const [tab, setTab] = useState('suppliers');
@@ -20,6 +21,7 @@ export function SuppliersPage() {
   const [showPoModal, setShowPoModal] = useState(false);
   const [payModal, setPayModal] = useState(null);
   const [payAmount, setPayAmount] = useState(10000);
+  const [saving, setSaving] = useState(false);
 
   const [supForm, setSupForm] = useState({
     name: '',
@@ -185,16 +187,24 @@ export function SuppliersPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowSupModal(false)}>Cancel</button>
-              <button type="submit" form="sup-form" className="btn btn-primary">Save Supplier</button>
+              <button type="submit" form="sup-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Save Supplier'}
+              </button>
             </>
           }
         >
           <form
             id="sup-form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              addSupplier(supForm);
-              setShowSupModal(false);
+              if (saving) return;
+              setSaving(true);
+              try {
+                const saved = await addSupplier(supForm);
+                if (saved) setShowSupModal(false);
+              } finally {
+                setSaving(false);
+              }
             }}
             className="form-grid"
           >
@@ -237,21 +247,34 @@ export function SuppliersPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowPoModal(false)}>Cancel</button>
-              <button type="submit" form="po-form" className="btn btn-primary">Issue Purchase Order</button>
+              <button type="submit" form="po-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Issuing...' : 'Issue Purchase Order'}
+              </button>
             </>
           }
         >
           <form
             id="po-form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              addPurchaseOrder({
-                ...poForm,
-                supplierId: poForm.supplierId || suppliers[0]?.id || '',
-                quantity: Number(poForm.quantity),
-                unitPrice: Number(poForm.unitPrice)
-              });
-              setShowPoModal(false);
+              if (saving) return;
+              const supplierId = poForm.supplierId || suppliers[0]?.id || '';
+              if (!supplierId) {
+                addToast('Please add a Supplier first before creating a PO.', 'warning');
+                return;
+              }
+              setSaving(true);
+              try {
+                const saved = await addPurchaseOrder({
+                  ...poForm,
+                  supplierId,
+                  quantity: Number(poForm.quantity),
+                  unitPrice: Number(poForm.unitPrice)
+                });
+                if (saved) setShowPoModal(false);
+              } finally {
+                setSaving(false);
+              }
             }}
             className="form-grid"
           >
@@ -306,12 +329,19 @@ export function SuppliersPage() {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => {
-                  paySupplier(payModal.id, payAmount);
-                  setPayModal(null);
+                disabled={saving}
+                onClick={async () => {
+                  if (saving) return;
+                  setSaving(true);
+                  try {
+                    const saved = await paySupplier(payModal.id, payAmount);
+                    if (saved) setPayModal(null);
+                  } finally {
+                    setSaving(false);
+                  }
                 }}
               >
-                Confirm Payment
+                {saving ? 'Saving...' : 'Confirm Payment'}
               </button>
             </>
           }

@@ -54,8 +54,11 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
   const [editingQtnId, setEditingQtnId] = useState(null);
   const [showExcelModal, setShowExcelModal] = useState(false);
   const [previewQtn, setPreviewQtn] = useState(null);
+  const [saving, setSaving] = useState(false);
 
-  const [showQuickCust, setShowQuickCust] = useState(customers.length === 0);
+  const activeCustomers = useMemo(() => customers.filter((c) => c.status === 'Active'), [customers]);
+
+  const [showQuickCust, setShowQuickCust] = useState(activeCustomers.length === 0);
   const [quickCust, setQuickCust] = useState({
     companyName: '',
     contactPerson: '',
@@ -64,7 +67,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
     state: 'Gujarat'
   });
 
-  const buildDefaultForm = (customerId = customers[0]?.id || '') => ({
+  const buildDefaultForm = (customerId = activeCustomers[0]?.id || '') => ({
     customerId,
     siteName: '',
     businessLine: HVAC_BUSINESS_LINES[1],
@@ -83,8 +86,9 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
 
   const openCreateModal = () => {
     setEditingQtnId(null);
-    setForm(buildDefaultForm(customers[0]?.id || ''));
-    setShowQuickCust(customers.length === 0);
+    setForm(buildDefaultForm(activeCustomers[0]?.id || ''));
+    setShowQuickCust(activeCustomers.length === 0);
+    setQuickCust({ companyName: '', contactPerson: '', mobile: '', gstNumber: '', state: 'Gujarat' });
     setShowModal(true);
   };
 
@@ -115,7 +119,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
     setEditingQtnId(qtn.id);
     setShowQuickCust(false);
     setForm({
-      customerId: qtn.customerId || customers[0]?.id || '',
+      customerId: qtn.customerId || '',
       siteName: qtn.siteName || '',
       businessLine: qtn.businessLine || HVAC_BUSINESS_LINES[1],
       partName: qtn.partName || '',
@@ -156,12 +160,12 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
     });
   }, [quotations, customers, search, statusFilter]);
 
-  const calcTotals = (qtn) => {
+  const calcTotals = (qtn, fallbackState = 'Gujarat') => {
     const cust = customers.find((c) => c.id === qtn.customerId);
     const gross = getQuotationGross(qtn);
     const discount = Math.round((gross * Number(qtn.discountPercent || 0)) / 100);
     const taxable = gross - discount;
-    const stateName = cust?.state || quickCust.state || 'Gujarat';
+    const stateName = cust?.state || fallbackState;
     const gst = computeGstSplit(taxable, stateName, qtn.gstRate);
     return { cust, gross, discount, taxable, ...gst };
   };
@@ -216,53 +220,64 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
     });
   };
 
-  const saveQuotation = (targetStatus, allowIncomplete = false) => {
-    let targetCustomerId = form.customerId;
-    if ((showQuickCust || !targetCustomerId) && quickCust.companyName.trim()) {
-      const created = addCustomer({
-        ...quickCust,
-        whatsapp: quickCust.mobile,
-        email: '',
-        address: form.siteName || '',
-        notes: 'Created from Quotation screen'
-      });
-      targetCustomerId = created.id;
-    }
-    if (!targetCustomerId && !allowIncomplete) {
-      addToast('Please select or enter a Customer Name first.', 'warning');
-      return;
-    }
+  const saveQuotation = async (targetStatus, allowIncomplete = false) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      let targetCustomerId = showQuickCust
+        ? ''
+        : form.customerId || customers.find((c) => c.status === 'Active')?.id || '';
+      if ((showQuickCust || !targetCustomerId) && quickCust.companyName.trim()) {
+        const created = await addCustomer({
+          ...quickCust,
+          whatsapp: quickCust.mobile,
+          email: '',
+          address: form.siteName || '',
+          notes: 'Created from Quotation screen'
+        });
+        if (!created?.id) return;
+        targetCustomerId = created.id;
+      }
+      if (!targetCustomerId && !allowIncomplete) {
+        addToast('Please select or enter a Customer Name first.', 'warning');
+        return;
+      }
 
-    const cleanedItems = form.items.map((it) => ({
-      ...it,
-      description: it.description || (allowIncomplete ? 'Draft Line Item' : ''),
-      qty: Number(it.qty || 1),
-      supplyRate: Number(it.supplyRate || 0),
-      instaRate: Number(it.instaRate || 0)
-    }));
-    const totalLineQty = cleanedItems.reduce((s, it) => s + it.qty, 0);
-    const totalGross = cleanedItems.reduce((s, it) => s + it.qty * (it.supplyRate + it.instaRate), 0);
+      const cleanedItems = form.items.map((it) => ({
+        ...it,
+        description: it.description || (allowIncomplete ? 'Draft Line Item' : ''),
+        qty: Number(it.qty || 1),
+        supplyRate: Number(it.supplyRate || 0),
+        instaRate: Number(it.instaRate || 0)
+      }));
+      const totalLineQty = cleanedItems.reduce((s, it) => s + it.qty, 0);
+      const totalGross = cleanedItems.reduce((s, it) => s + it.qty * (it.supplyRate + it.instaRate), 0);
 
-    const payload = {
-      ...form,
-      customerId: targetCustomerId || '',
-      partName: form.partName.trim() || (allowIncomplete ? 'Untitled Draft Quotation' : ''),
-      status: targetStatus,
-      items: cleanedItems,
-      quantity: totalLineQty || 1,
-      rate: totalGross,
-      discountPercent: Number(form.discountPercent),
-      gstRate: Number(form.gstRate)
-    };
+      const payload = {
+        ...form,
+        customerId: targetCustomerId || '',
+        partName: form.partName.trim() || (allowIncomplete ? 'Untitled Draft Quotation' : ''),
+        status: targetStatus,
+        items: cleanedItems,
+        quantity: totalLineQty || 1,
+        rate: totalGross,
+        discountPercent: Number(form.discountPercent),
+        gstRate: Number(form.gstRate)
+      };
 
-    if (editingQtnId) {
-      updateQuotation(editingQtnId, payload);
-    } else {
-      addQuotation(payload);
+      const saved = editingQtnId
+        ? await updateQuotation(editingQtnId, payload)
+        : await addQuotation(payload);
+      if (!saved) return;
+
+      setShowModal(false);
+      setEditingQtnId(null);
+      setShowQuickCust(false);
+      setQuickCust({ companyName: '', contactPerson: '', mobile: '', gstNumber: '', state: 'Gujarat' });
+      setForm(buildDefaultForm(targetCustomerId || activeCustomers[0]?.id || ''));
+    } finally {
+      setSaving(false);
     }
-    setShowModal(false);
-    setEditingQtnId(null);
-    setForm(buildDefaultForm(targetCustomerId || customers[0]?.id || ''));
   };
 
   const handleSubmit = (e) => {
@@ -270,7 +285,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
     saveQuotation(form.status || 'Sent', false);
   };
 
-  const formCalc = calcTotals(form);
+  const formCalc = calcTotals(form, showQuickCust ? quickCust.state || 'Gujarat' : 'Gujarat');
 
   const groupedPreviewSections = useMemo(() => {
     if (!previewQtn) return [];
@@ -423,8 +438,8 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
-                            onClick={() => {
-                              const job = convertQuotationToJob(qtn.id);
+                            onClick={async () => {
+                              const job = await convertQuotationToJob(qtn.id);
                               if (job) setActivePage('jobs');
                             }}
                           >
@@ -473,12 +488,13 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                 type="button"
                 className="btn btn-secondary"
                 style={{ borderColor: 'var(--blue)', color: 'var(--blue)' }}
+                disabled={saving}
                 onClick={() => saveQuotation('Draft', true)}
               >
-                Save as Draft
+                {saving ? 'Saving...' : 'Save as Draft'}
               </button>
-              <button type="submit" form="qtn-form" className="btn btn-primary">
-                {editingQtnId ? 'Save Changes' : 'Create Quotation'}
+              <button type="submit" form="qtn-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : editingQtnId ? 'Save Changes' : 'Create Quotation'}
               </button>
             </>
           }
@@ -487,19 +503,22 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
             <div className="form-group full" style={{ background: 'var(--bg-surface-2)', padding: 12, borderRadius: 8, border: '1px solid var(--border)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                 <strong style={{ fontSize: 12.5 }}>Customer Details</strong>
-                {customers.length > 0 && (
+                {activeCustomers.length > 0 && (
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowQuickCust((v) => !v)}>
                     {showQuickCust ? 'Select Existing Customer' : '+ Quick New Customer'}
                   </button>
                 )}
               </div>
-              {!showQuickCust && customers.length > 0 ? (
+              {!showQuickCust && activeCustomers.length > 0 ? (
                 <select
                   className="select"
                   value={form.customerId}
                   onChange={(e) => setForm({ ...form, customerId: e.target.value })}
                 >
-                  {customers.filter((c) => c.status === 'Active').map((c) => (
+                  {!form.customerId && (
+                    <option value="">— Select Customer (Optional for Draft) —</option>
+                  )}
+                  {activeCustomers.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.companyName} ({c.state})
                     </option>

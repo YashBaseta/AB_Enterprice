@@ -12,11 +12,13 @@ export function MachinesPage() {
     updateAmcStatus,
     serviceLogs,
     addServiceLog,
-    completeServiceLog
+    completeServiceLog,
+    addToast
   } = useErp();
 
   const [showAmcModal, setShowAmcModal] = useState(false);
   const [showSrvModal, setShowSrvModal] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const [amcForm, setAmcForm] = useState({
     customerId: customers[0]?.id || '',
@@ -42,23 +44,42 @@ export function MachinesPage() {
     downtimeHours: 2
   });
 
-  const handleAddAmc = (e) => {
+  const handleAddAmc = async (e) => {
     e.preventDefault();
-    addAmcContract({ ...amcForm, annualValue: Number(amcForm.annualValue) });
-    setShowAmcModal(false);
-    setAmcForm((p) => ({ ...p, siteName: '', capacitySummary: '' }));
+    if (saving) return;
+    setSaving(true);
+    try {
+      const saved = await addAmcContract({ ...amcForm, annualValue: Number(amcForm.annualValue) });
+      if (!saved) return;
+      setShowAmcModal(false);
+      setAmcForm((p) => ({ ...p, siteName: '', capacitySummary: '' }));
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleAddSrv = (e) => {
+  const handleAddSrv = async (e) => {
     e.preventDefault();
-    addServiceLog({
-      ...srvForm,
-      contractId: srvForm.contractId || amcContracts[0]?.id || '',
-      cost: Number(srvForm.cost),
-      downtimeHours: Number(srvForm.downtimeHours)
-    });
-    setShowSrvModal(false);
-    setSrvForm((p) => ({ ...p, description: '', cost: 0 }));
+    if (saving) return;
+    const contractId = srvForm.contractId || amcContracts[0]?.id || '';
+    if (!contractId) {
+      addToast('Please add an AMC Contract first before logging a service visit.', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await addServiceLog({
+        ...srvForm,
+        contractId,
+        cost: Number(srvForm.cost),
+        downtimeHours: Number(srvForm.downtimeHours)
+      });
+      if (!saved) return;
+      setShowSrvModal(false);
+      setSrvForm((p) => ({ ...p, description: '', cost: 0 }));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -208,7 +229,9 @@ export function MachinesPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowAmcModal(false)}>Cancel</button>
-              <button type="submit" form="amc-form" className="btn btn-primary">Save AMC Contract</button>
+              <button type="submit" form="amc-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Save AMC Contract'}
+              </button>
             </>
           }
         >
@@ -275,7 +298,9 @@ export function MachinesPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowSrvModal(false)}>Cancel</button>
-              <button type="submit" form="srv-form" className="btn btn-primary">Save Service Log</button>
+              <button type="submit" form="srv-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Save Service Log'}
+              </button>
             </>
           }
         >

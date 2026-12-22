@@ -6,9 +6,10 @@ import { BrandLogo } from '../components/BrandLogo';
 import { COMPANY_INFO, formatDate, formatINR } from '../utils/formatters';
 
 export function DispatchPage() {
-  const { dispatches, jobs, customers, addDispatch } = useErp();
+  const { dispatches, jobs, customers, addDispatch, addToast } = useErp();
   const [showModal, setShowModal] = useState(false);
   const [previewDc, setPreviewDc] = useState(null);
+  const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
     jobId: jobs[0]?.id || '',
@@ -20,10 +21,27 @@ export function DispatchPage() {
     notes: ''
   });
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    addDispatch({ ...form, dispatchQty: Number(form.dispatchQty) });
-    setShowModal(false);
+    if (saving) return;
+    const jobId = form.jobId || jobs[0]?.id || '';
+    if (!jobId) {
+      addToast('Please create a Project / Job first before recording a dispatch.', 'warning');
+      return;
+    }
+    const job = jobs.find((x) => x.id === jobId);
+    setSaving(true);
+    try {
+      const saved = await addDispatch({
+        ...form,
+        jobId,
+        customerId: form.customerId || job?.customerId || customers[0]?.id || '',
+        dispatchQty: Number(form.dispatchQty)
+      });
+      if (saved) setShowModal(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -36,7 +54,19 @@ export function DispatchPage() {
           </p>
         </div>
         <div className="page-actions">
-          <button type="button" className="btn btn-primary" onClick={() => setShowModal(true)}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              const firstJob = jobs[0];
+              setForm((prev) => ({
+                ...prev,
+                jobId: prev.jobId || firstJob?.id || '',
+                customerId: prev.customerId || firstJob?.customerId || customers[0]?.id || ''
+              }));
+              setShowModal(true);
+            }}
+          >
             <Icon name="plus" size={16} /> Create Site Delivery Challan
           </button>
         </div>
@@ -97,7 +127,9 @@ export function DispatchPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowModal(false)}>Cancel</button>
-              <button type="submit" form="dc-form" className="btn btn-primary">Record Dispatch</button>
+              <button type="submit" form="dc-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Recording...' : 'Record Dispatch'}
+              </button>
             </>
           }
         >
@@ -171,7 +203,7 @@ export function DispatchPage() {
                     <div style={{ fontSize: 11.5, marginTop: 4 }}>{COMPANY_INFO.address}</div>
                     <div style={{ fontSize: 11.5 }}>GSTIN: <span className="mono">{COMPANY_INFO.gstin}</span> · M: {COMPANY_INFO.phones}</div>
                   </div>
-                  <div style={{ textAlign: 'right' }}>
+                  <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <h3 style={{ margin: 0, color: '#0369a1' }}>DELIVERY CHALLAN</h3>
                     <div className="mono">{previewDc.challanNumber} ({previewDc.dispatchNumber})</div>
                     <div style={{ fontSize: 12 }}>Date: {formatDate(previewDc.date)}</div>

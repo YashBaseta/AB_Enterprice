@@ -99,7 +99,7 @@ export function formatDate(dateStr) {
 }
 
 export function todayISO() {
-  return '2026-12-08';
+  return new Date().toISOString().slice(0, 10);
 }
 
 export function isJobDelayed(job, referenceDate = todayISO()) {

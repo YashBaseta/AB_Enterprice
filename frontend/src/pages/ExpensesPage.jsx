@@ -9,6 +9,7 @@ export function ExpensesPage() {
   const [tab, setTab] = useState('expenses');
   const [catFilter, setCatFilter] = useState('All');
   const [showModal, setShowModal] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
     category: EXPENSE_CATEGORIES[0],
@@ -200,17 +201,27 @@ export function ExpensesPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowModal(false)}>Cancel</button>
-              <button type="submit" form="exp-form" className="btn btn-primary">Save Expense</button>
+              <button type="submit" form="exp-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Save Expense'}
+              </button>
             </>
           }
         >
           <form
             id="exp-form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              addExpense(form);
-              setShowModal(false);
-              setForm({ ...form, description: '', amount: 0, vendor: '', jobId: '' });
+              if (saving) return;
+              setSaving(true);
+              try {
+                const saved = await addExpense(form);
+                if (saved) {
+                  setShowModal(false);
+                  setForm({ ...form, description: '', amount: 0, vendor: '', jobId: '' });
+                }
+              } finally {
+                setSaving(false);
+              }
             }}
             className="form-grid"
           >

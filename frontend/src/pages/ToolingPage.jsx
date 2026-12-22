@@ -9,6 +9,7 @@ export function ToolingPage() {
   const [tab, setTab] = useState('stock');
   const [showAdd, setShowAdd] = useState(false);
   const [showTx, setShowTx] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const [itemForm, setItemForm] = useState({
     name: '',
@@ -192,21 +193,29 @@ export function ToolingPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowAdd(false)}>Cancel</button>
-              <button type="submit" form="add-tool-form" className="btn btn-primary">Save Item</button>
+              <button type="submit" form="add-tool-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Save Item'}
+              </button>
             </>
           }
         >
           <form
             id="add-tool-form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              addToolingItem({
-                ...itemForm,
-                stockQty: Number(itemForm.stockQty),
-                unitCost: Number(itemForm.unitCost),
-                minStock: Number(itemForm.minStock)
-              });
-              setShowAdd(false);
+              if (saving) return;
+              setSaving(true);
+              try {
+                const saved = await addToolingItem({
+                  ...itemForm,
+                  stockQty: Number(itemForm.stockQty),
+                  unitCost: Number(itemForm.unitCost),
+                  minStock: Number(itemForm.minStock)
+                });
+                if (saved) setShowAdd(false);
+              } finally {
+                setSaving(false);
+              }
             }}
             className="form-grid"
           >
@@ -256,23 +265,28 @@ export function ToolingPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowTx(false)}>Cancel</button>
-              <button type="submit" form="tx-tool-form" className="btn btn-primary">Record</button>
+              <button type="submit" form="tx-tool-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Record'}
+              </button>
             </>
           }
         >
           <form
             id="tx-tool-form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              if (
-                recordToolingTransaction({
+              if (saving) return;
+              setSaving(true);
+              try {
+                const ok = await recordToolingTransaction({
                   ...txForm,
                   toolingId: txForm.toolingId || tooling[0]?.id || '',
                   jobId: txForm.jobId || jobs[0]?.id || '',
                   machineId: txForm.machineId || ''
-                })
-              ) {
-                setShowTx(false);
+                });
+                if (ok) setShowTx(false);
+              } finally {
+                setSaving(false);
               }
             }}
             className="form-grid"

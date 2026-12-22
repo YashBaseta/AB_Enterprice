@@ -14,12 +14,13 @@ import {
 } from '../utils/formatters';
 
 export function BillingPage() {
-  const { computed, customers, jobs, payments, addCustomer, addInvoice, recordPayment } = useErp();
+  const { computed, customers, jobs, payments, addCustomer, addInvoice, recordPayment, addToast } = useErp();
 
   const [tab, setTab] = useState('invoices');
   const [showInvModal, setShowInvModal] = useState(false);
   const [payTarget, setPayTarget] = useState(null);
   const [previewInv, setPreviewInv] = useState(null);
+  const [saving, setSaving] = useState(false);
   const [showQuickCust, setShowQuickCust] = useState(customers.length === 0);
   const [quickCust, setQuickCust] = useState({
     companyName: '',
@@ -216,10 +217,10 @@ export function BillingPage() {
                   </td>
                 </tr>
               ))}
-              {computed.invoiceDetails.length === 0 && (
+              {customerOutstanding.length === 0 && (
                 <tr>
-                  <td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
-                    No Proforma or Tax Invoices yet. Click <strong>New Proforma Invoice</strong> or <strong>Generate Tax Invoice</strong>.
+                  <td colSpan={5} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No customer billing or outstanding balances yet.
                   </td>
                 </tr>
               )}
@@ -257,6 +258,13 @@ export function BillingPage() {
                   </tr>
                 );
               })}
+              {payments.length === 0 && (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No payment receipts recorded yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -286,10 +294,10 @@ export function BillingPage() {
                   </td>
                 </tr>
               ))}
-              {computed.invoiceDetails.length === 0 && (
+              {customerOutstanding.length === 0 && (
                 <tr>
-                  <td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
-                    No Proforma or Tax Invoices yet. Click <strong>New Proforma Invoice</strong> or <strong>Generate Tax Invoice</strong>.
+                  <td colSpan={5} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No customer billing or outstanding balances yet.
                   </td>
                 </tr>
               )}
@@ -307,47 +315,57 @@ export function BillingPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowInvModal(false)}>Cancel</button>
-              <button type="submit" form="inv-form" className="btn btn-primary">
-                Save {invForm.docType === 'Proforma' ? 'Proforma' : 'Tax Invoice'}
+              <button type="submit" form="inv-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : `Save ${invForm.docType === 'Proforma' ? 'Proforma' : 'Tax Invoice'}`}
               </button>
             </>
           }
         >
           <form
             id="inv-form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              let targetCustId = invForm.customerId;
-              if ((showQuickCust || !targetCustId) && quickCust.companyName.trim()) {
-                const created = addCustomer({
-                  ...quickCust,
-                  whatsapp: quickCust.mobile,
-                  email: '',
-                  address: '',
-                  notes: 'Created from Billing screen'
+              if (saving) return;
+              setSaving(true);
+              try {
+                let targetCustId = showQuickCust ? '' : invForm.customerId || customers[0]?.id || '';
+                if ((showQuickCust || !targetCustId) && quickCust.companyName.trim()) {
+                  const created = await addCustomer({
+                    ...quickCust,
+                    whatsapp: quickCust.mobile,
+                    email: '',
+                    address: '',
+                    notes: 'Created from Billing screen'
+                  });
+                  if (!created?.id) return;
+                  targetCustId = created.id;
+                }
+                if (!targetCustId) {
+                  addToast('Please select or enter a Customer first.', 'warning');
+                  return;
+                }
+                const cleanItems = invForm.items.map((it) => ({
+                  ...it,
+                  qty: Number(it.qty || 1),
+                  rate: Number(it.rate || 0),
+                  gstRate: Number(invForm.gstRate)
+                }));
+                const totQty = cleanItems.reduce((s, it) => s + it.qty, 0);
+                const cust = customers.find((c) => c.id === targetCustId);
+                const saved = await addInvoice({
+                  ...invForm,
+                  customerId: targetCustId,
+                  items: cleanItems,
+                  description: cleanItems.map((i) => i.description).join(', '),
+                  placeOfSupply: cust?.state || quickCust.state || 'Gujarat',
+                  quantity: totQty || 1,
+                  rate: totQty ? formTaxable / totQty : 0,
+                  gstRate: Number(invForm.gstRate)
                 });
-                targetCustId = created.id;
+                if (saved) setShowInvModal(false);
+              } finally {
+                setSaving(false);
               }
-              if (!targetCustId) return;
-              const cleanItems = invForm.items.map((it) => ({
-                ...it,
-                qty: Number(it.qty || 1),
-                rate: Number(it.rate || 0),
-                gstRate: Number(invForm.gstRate)
-              }));
-              const totQty = cleanItems.reduce((s, it) => s + it.qty, 0);
-              const cust = customers.find((c) => c.id === targetCustId);
-              addInvoice({
-                ...invForm,
-                customerId: targetCustId,
-                items: cleanItems,
-                description: cleanItems.map((i) => i.description).join(', '),
-                placeOfSupply: cust?.state || quickCust.state || 'Gujarat',
-                quantity: totQty || 1,
-                rate: totQty ? formTaxable / totQty : 0,
-                gstRate: Number(invForm.gstRate)
-              });
-              setShowInvModal(false);
             }}
             className="form-grid"
           >
@@ -364,12 +382,13 @@ export function BillingPage() {
                 className="select"
                 value={invForm.jobId}
                 onChange={(e) => {
-                  const j = jobs.find((x) => x.id === e.target.value);
+                  const jobId = e.target.value;
+                  const j = jobs.find((x) => x.id === jobId);
                   if (j) {
                     setInvForm((prev) => ({
                       ...prev,
                       jobId: j.id,
-                      customerId: j.customerId,
+                      customerId: j.customerId || prev.customerId,
                       referenceNo: j.customerPoNumber,
                       items: [
                         {
@@ -381,6 +400,8 @@ export function BillingPage() {
                         }
                       ]
                     }));
+                  } else {
+                    setInvForm((prev) => ({ ...prev, jobId: '' }));
                   }
                 }}
               >
@@ -522,16 +543,24 @@ export function BillingPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setPayTarget(null)}>Cancel</button>
-              <button type="submit" form="pay-form" className="btn btn-primary">Record Receipt</button>
+              <button type="submit" form="pay-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Recording...' : 'Record Receipt'}
+              </button>
             </>
           }
         >
           <form
             id="pay-form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              recordPayment({ invoiceId: payTarget.id, ...payForm });
-              setPayTarget(null);
+              if (saving) return;
+              setSaving(true);
+              try {
+                const saved = await recordPayment({ invoiceId: payTarget.id, ...payForm });
+                if (saved) setPayTarget(null);
+              } finally {
+                setSaving(false);
+              }
             }}
             className="form-grid"
           >
@@ -542,7 +571,7 @@ export function BillingPage() {
             </div>
             <div className="form-group">
               <label className="form-label">Amount Received (₹) *</label>
-              <input type="number" step="0.01" min="1" max={payTarget.balance} className="input" required value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
+              <input type="number" step="0.01" min="0.01" max={payTarget.balance} className="input" required value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Payment Mode</label>

@@ -16,13 +16,15 @@ export function Layout({ children }) {
     canAccess,
     computed,
     backendConnected,
+    backendChecking,
+    backendError,
+    refreshFromBackend,
     customers,
     jobs,
     amcContracts,
     materials,
     toasts,
-    dismissToast,
-    resetWorkspaceData
+    dismissToast
   } = useErp();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -229,10 +231,16 @@ export function Layout({ children }) {
 
           <div className="topbar-right">
             <span
-              className={`badge desktop-only ${backendConnected ? 'badge-emerald' : 'badge-neutral'}`}
-              title={backendConnected ? 'Connected to Node.js + PostgreSQL backend' : 'Running in local browser memory (start backend/ to persist to PostgreSQL)'}
+              className={`badge desktop-only ${backendConnected ? 'badge-emerald' : backendChecking ? 'badge-amber' : 'badge-rose'}`}
+              title={
+                backendConnected
+                  ? 'Connected to Node.js + PostgreSQL backend'
+                  : backendChecking
+                    ? 'Connecting to PostgreSQL backend...'
+                    : `Offline (${backendError || 'Backend unreachable'})`
+              }
             >
-              {backendConnected ? 'PostgreSQL Live' : 'Local Session'}
+              {backendConnected ? 'PostgreSQL Live' : backendChecking ? 'Syncing DB...' : 'Offline (Local Only)'}
             </span>
             <span
               className="badge badge-cyan desktop-only"
@@ -244,8 +252,9 @@ export function Layout({ children }) {
             <button
               type="button"
               className="icon-btn"
-              onClick={resetWorkspaceData}
-              title="Reset Workspace Data"
+              onClick={() => refreshFromBackend()}
+              disabled={backendChecking}
+              title="Refresh & Sync Data from PostgreSQL"
             >
               <Icon name="refresh" size={16} />
             </button>
@@ -311,7 +320,44 @@ export function Layout({ children }) {
           </div>
         </header>
 
-        <main className="page-content">{children}</main>
+        <main className="page-content">
+          {!backendConnected && !backendChecking && (
+            <div
+              className="no-print"
+              role="alert"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10,
+                padding: '10px 14px',
+                marginBottom: 16,
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--rose-soft)',
+                border: '1px solid rgba(244, 63, 94, 0.35)',
+                color: 'var(--rose)',
+                fontSize: 13
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Icon name="alert" size={16} />
+                <span>
+                  <strong>Database Offline (Local Session):</strong> Changes made right now are saved only in this browser and will <strong>NOT</strong> be stored in PostgreSQL.
+                  {backendError ? ` (${backendError})` : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => refreshFromBackend()}
+              >
+                <Icon name="refresh" size={14} /> Reconnect &amp; Sync DB
+              </button>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
 
       <div className="toast-stack no-print">

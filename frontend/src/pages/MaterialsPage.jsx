@@ -20,6 +20,7 @@ export function MaterialsPage() {
   const [lowOnly, setLowOnly] = useState(false);
   const [showMatModal, setShowMatModal] = useState(false);
   const [showTxModal, setShowTxModal] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const [matForm, setMatForm] = useState({
     name: '',
@@ -51,26 +52,39 @@ export function MaterialsPage() {
     });
   }, [materials, search, lowOnly]);
 
-  const handleAddMaterial = (e) => {
+  const handleAddMaterial = async (e) => {
     e.preventDefault();
-    addMaterial({
-      ...matForm,
-      supplierId: matForm.supplierId || suppliers[0]?.id || '',
-      stockQty: Number(matForm.stockQty),
-      purchasePrice: Number(matForm.purchasePrice),
-      minStockLevel: Number(matForm.minStockLevel)
-    });
-    setShowMatModal(false);
-    setMatForm({ ...matForm, name: '', grade: '', size: '', stockQty: 0 });
+    if (saving) return;
+    setSaving(true);
+    try {
+      const saved = await addMaterial({
+        ...matForm,
+        supplierId: matForm.supplierId || suppliers[0]?.id || '',
+        stockQty: Number(matForm.stockQty),
+        purchasePrice: Number(matForm.purchasePrice),
+        minStockLevel: Number(matForm.minStockLevel)
+      });
+      if (!saved) return;
+      setShowMatModal(false);
+      setMatForm({ ...matForm, name: '', grade: '', size: '', stockQty: 0 });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleTx = (e) => {
+  const handleTx = async (e) => {
     e.preventDefault();
-    const ok = recordStockTransaction({
-      ...txForm,
-      materialId: txForm.materialId || materials[0]?.id || ''
-    });
-    if (ok) setShowTxModal(false);
+    if (saving) return;
+    setSaving(true);
+    try {
+      const ok = await recordStockTransaction({
+        ...txForm,
+        materialId: txForm.materialId || materials[0]?.id || ''
+      });
+      if (ok) setShowTxModal(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -230,7 +244,9 @@ export function MaterialsPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowMatModal(false)}>Cancel</button>
-              <button type="submit" form="mat-form" className="btn btn-primary">Add Material</button>
+              <button type="submit" form="mat-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Add Material'}
+              </button>
             </>
           }
         >
@@ -287,7 +303,9 @@ export function MaterialsPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowTxModal(false)}>Cancel</button>
-              <button type="submit" form="stk-form" className="btn btn-primary">Post Transaction</button>
+              <button type="submit" form="stk-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Posting...' : 'Post Transaction'}
+              </button>
             </>
           }
         >

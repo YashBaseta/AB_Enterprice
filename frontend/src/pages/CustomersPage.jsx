@@ -33,6 +33,7 @@ export function CustomersPage({ onCreateJobForCustomer }) {
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(null);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
 
   const customerMetrics = useMemo(() => {
@@ -94,14 +95,18 @@ export function CustomersPage({ onCreateJobForCustomer }) {
     setShowFormModal(true);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (editingCustomer) {
-      updateCustomer(editingCustomer.id, form);
-    } else {
-      addCustomer(form);
+    if (saving) return;
+    setSaving(true);
+    try {
+      const saved = editingCustomer
+        ? await updateCustomer(editingCustomer.id, form)
+        : await addCustomer(form);
+      if (saved) setShowFormModal(false);
+    } finally {
+      setSaving(false);
     }
-    setShowFormModal(false);
   };
 
   return (
@@ -234,8 +239,8 @@ export function CustomersPage({ onCreateJobForCustomer }) {
               <button type="button" className="btn btn-secondary" onClick={() => setShowFormModal(false)}>
                 Cancel
               </button>
-              <button type="submit" form="customer-form" className="btn btn-primary">
-                {editingCustomer ? 'Save Changes' : 'Create Customer'}
+              <button type="submit" form="customer-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : editingCustomer ? 'Save Changes' : 'Create Customer'}
               </button>
             </>
           }
@@ -337,12 +342,14 @@ export function CustomersPage({ onCreateJobForCustomer }) {
               <button
                 type="button"
                 className="btn btn-danger btn-sm"
-                onClick={() => {
-                  toggleCustomerStatus(selectedCustomer.id);
-                  setSelectedCustomer((prev) => ({
-                    ...prev,
-                    status: prev.status === 'Active' ? 'Inactive' : 'Active'
-                  }));
+                onClick={async () => {
+                  const res = await toggleCustomerStatus(selectedCustomer.id);
+                  if (res) {
+                    setSelectedCustomer((prev) => ({
+                      ...prev,
+                      status: prev.status === 'Active' ? 'Inactive' : 'Active'
+                    }));
+                  }
                 }}
               >
                 {selectedCustomer.status === 'Active' ? 'Deactivate Customer' : 'Reactivate Customer'}

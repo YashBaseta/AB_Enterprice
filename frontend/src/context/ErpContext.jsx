@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   INITIAL_AMC_CONTRACTS,
   INITIAL_AUDIT_LOGS,
@@ -91,6 +91,15 @@ function saveAuthSession(user) {
   }
 }
 
+function upsertById(list, item, prepend = false) {
+  if (!item?.id) return list;
+  const exists = list.some((x) => x.id === item.id);
+  if (exists) {
+    return list.map((x) => (x.id === item.id ? item : x));
+  }
+  return prepend ? [item, ...list] : [...list, item];
+}
+
 export function ErpProvider({ children }) {
   const savedLocal = useMemo(() => loadLocalSnapshot(), []);
   const initialUsers = useMemo(() => {
@@ -111,7 +120,8 @@ export function ErpProvider({ children }) {
   const [activePage, setActivePage] = useState('dashboard');
   const [selectedGlobalEntity, setSelectedGlobalEntity] = useState(null);
   const [backendConnected, setBackendConnected] = useState(false);
-  const backendProbeRef = useRef(null);
+  const [backendChecking, setBackendChecking] = useState(true);
+  const [backendError, setBackendError] = useState('');
 
   const [roles, setRoles] = useState(savedLocal?.roles?.length ? savedLocal.roles : INITIAL_ROLES);
   const [users, setUsers] = useState(initialUsers);
@@ -138,19 +148,19 @@ export function ErpProvider({ children }) {
   const [auditLogs, setAuditLogs] = useState(savedLocal?.auditLogs || INITIAL_AUDIT_LOGS);
   const [toasts, setToasts] = useState([]);
 
-  const addToast = (message, type = 'info') => {
+  const addToast = useCallback((message, type = 'info') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3800);
-  };
+    }, 4500);
+  }, []);
 
-  const dismissToast = (id) => {
+  const dismissToast = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
+  }, []);
 
-  const applyBootstrap = (data) => {
+  const applyBootstrap = useCallback((data) => {
     if (!data) return;
     if (Array.isArray(data.roles) && data.roles.length > 0) setRoles(data.roles);
     if (Array.isArray(data.users) && data.users.length > 0) {
@@ -175,17 +185,45 @@ export function ErpProvider({ children }) {
     setInspections(data.inspections || []);
     setDispatches(data.dispatches || []);
     setAuditLogs(data.auditLogs || []);
-  };
+  }, []);
+
+  const refreshFromBackend = useCallback(
+    async ({ silent = false } = {}) => {
+      setBackendChecking(true);
+      try {
+        const data = await api.get('/bootstrap', 20000);
+        applyBootstrap(data);
+        setBackendConnected(true);
+        setBackendError('');
+        if (!silent) {
+          addToast('Synced latest records from PostgreSQL', 'success');
+        }
+        return true;
+      } catch (err) {
+        setBackendConnected(false);
+        setBackendError(err?.message || 'Unable to reach PostgreSQL API server');
+        if (!silent) {
+          addToast(err?.message || 'Could not reach backend server', 'error');
+        }
+        return false;
+      } finally {
+        setBackendChecking(false);
+      }
+    },
+    [applyBootstrap, addToast]
+  );
 
   useEffect(() => {
     let mounted = true;
+    setBackendChecking(true);
     if (restoredUser) {
-      const probe = api
-        .get('/bootstrap', 4000)
+      api
+        .get('/bootstrap', 20000)
         .then((data) => {
-          if (!mounted) return false;
+          if (!mounted) return;
           applyBootstrap(data);
           setBackendConnected(true);
+          setBackendError('');
           const matched = (data?.users || []).find(
             (u) => u.id === restoredUser.id && u.status === 'Active'
           );
@@ -197,33 +235,39 @@ export function ErpProvider({ children }) {
             setCurrentUser(matched);
             saveAuthSession(matched);
           }
-          return true;
         })
-        .catch(() => {
-          if (mounted) setBackendConnected(false);
-          return false;
+        .catch((err) => {
+          if (!mounted) return;
+          setBackendConnected(false);
+          setBackendError(err?.message || 'Backend API unreachable');
+        })
+        .finally(() => {
+          if (mounted) setBackendChecking(false);
         });
-      backendProbeRef.current = probe;
     } else {
-      const probe = api
-        .get('/health', 3000)
+      api
+        .get('/health', 15000)
         .then(() => {
-          if (mounted) setBackendConnected(true);
-          return true;
+          if (!mounted) return;
+          setBackendConnected(true);
+          setBackendError('');
         })
-        .catch(() => {
-          if (mounted) setBackendConnected(false);
-          return false;
+        .catch((err) => {
+          if (!mounted) return;
+          setBackendConnected(false);
+          setBackendError(err?.message || 'Backend API unreachable');
+        })
+        .finally(() => {
+          if (mounted) setBackendChecking(false);
         });
-      backendProbeRef.current = probe;
     }
     return () => {
       mounted = false;
     };
-  }, [restoredUser]);
+  }, [restoredUser, applyBootstrap]);
 
   useEffect(() => {
-    if (backendConnected) return;
+    if (backendConnected || backendChecking) return;
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
@@ -255,6 +299,7 @@ export function ErpProvider({ children }) {
     }
   }, [
     backendConnected,
+    backendChecking,
     roles,
     users,
     customers,
@@ -298,7 +343,7 @@ export function ErpProvider({ children }) {
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
     const entry = {
-      id: `AUD-${Date.now().toString().slice(-5)}`,
+      id: `AUD-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`,
       timestamp: `${todayISO()} ${hh}:${mm}`,
       user: actor?.name || 'System',
       role: roleObj?.name || 'Staff',
@@ -310,7 +355,7 @@ export function ErpProvider({ children }) {
   };
 
   const syncError = (err, fallbackMsg) => {
-    addToast(err?.message || fallbackMsg || 'Server sync error', 'error');
+    addToast(err?.message || fallbackMsg || 'Failed to save changes to database', 'error');
   };
 
   const toggleTheme = () => {
@@ -329,47 +374,46 @@ export function ErpProvider({ children }) {
       return { ok: false, error: 'Please enter both User ID and password.' };
     }
 
-    let isBackendLive = backendConnected;
-    if (!isBackendLive && backendProbeRef.current) {
-      try {
-        isBackendLive = await backendProbeRef.current;
-      } catch {
-        isBackendLive = false;
+    try {
+      const res = await api.post(
+        '/auth/login',
+        { userId: cleanUserId, password: rawPassword },
+        20000
+      );
+      const authedUser = res?.user;
+      if (!authedUser) {
+        return { ok: false, error: 'Authentication failed. Please try again.' };
       }
-    }
-
-    if (isBackendLive) {
-      try {
-        const res = await api.post('/auth/login', {
-          userId: cleanUserId,
-          password: rawPassword
-        });
-        const authedUser = res?.user;
-        if (!authedUser) {
-          return { ok: false, error: 'Authentication failed. Please try again.' };
-        }
-        const boot = await api.get('/bootstrap', 6000);
-        applyBootstrap(boot);
+      const boot = await api.get('/bootstrap', 20000);
+      applyBootstrap(boot);
+      setBackendConnected(true);
+      setBackendError('');
+      setBackendChecking(false);
+      setCurrentUser(authedUser);
+      setIsAuthenticated(true);
+      saveAuthSession(authedUser);
+      const role = (boot?.roles || roles).find((r) => r.id === authedUser.roleId);
+      if (role && !role.permissions.includes(activePage)) {
+        setActivePage(role.permissions[0] || 'dashboard');
+      }
+      addToast(`Signed in as ${authedUser.name} (${role?.name || 'Staff'})`, 'success');
+      return { ok: true, user: authedUser };
+    } catch (err) {
+      if (err?.isHttpError) {
         setBackendConnected(true);
-        setCurrentUser(authedUser);
-        setIsAuthenticated(true);
-        saveAuthSession(authedUser);
-        const role = (boot?.roles || roles).find((r) => r.id === authedUser.roleId);
-        if (role && !role.permissions.includes(activePage)) {
-          setActivePage(role.permissions[0] || 'dashboard');
-        }
-        addToast(`Signed in as ${authedUser.name} (${role?.name || 'Staff'})`, 'success');
-        return { ok: true, user: authedUser };
-      } catch (err) {
-        return { ok: false, error: err?.message || 'Invalid User ID or password.' };
+        setBackendError('');
+        return { ok: false, error: err.message || 'Invalid User ID or password.' };
       }
+      setBackendConnected(false);
+      setBackendError(err?.message || 'Backend server unreachable');
     }
 
+    // Fallback to local browser credentials ONLY when backend API server is unreachable
     const found = users.find(
       (u) => String(u.username || '').trim().toLowerCase() === cleanUserId.toLowerCase()
     );
     if (!found || !verifyLocalPassword(rawPassword, found)) {
-      return { ok: false, error: 'Invalid User ID or password.' };
+      return { ok: false, error: 'Backend server unreachable and local User ID / password did not match.' };
     }
     if (found.status !== 'Active') {
       return { ok: false, error: 'This user account is inactive. Contact Owner / Admin.' };
@@ -381,8 +425,8 @@ export function ErpProvider({ children }) {
     if (role && !role.permissions.includes(activePage)) {
       setActivePage(role.permissions[0] || 'dashboard');
     }
-    logAudit('Authentication', 'User Login', `Signed in as ${found.username} (${role?.name})`, found);
-    addToast(`Signed in as ${found.name} (${role?.name || 'Staff'})`, 'success');
+    logAudit('Authentication', 'User Login', `Signed in locally as ${found.username} (${role?.name})`, found);
+    addToast('Backend unreachable — signed in to Local Session (changes will NOT save to PostgreSQL)', 'warning');
     return { ok: true, user: found };
   };
 
@@ -398,7 +442,22 @@ export function ErpProvider({ children }) {
     setIsAuthenticated(false);
   };
 
-  const toggleRolePermission = (roleId, moduleId) => {
+  const toggleRolePermission = async (roleId, moduleId) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.patch(`/roles/${roleId}/permissions`, { moduleId, actor: actorPayload });
+        if (item) {
+          setRoles((prev) => prev.map((r) => (r.id === roleId ? item : r)));
+        }
+        logAudit('Access Control', 'Updated Permissions', `Toggled ${moduleId} access for role ${roleId}`);
+        addToast('Role module permissions updated', 'success');
+        return true;
+      } catch (e) {
+        syncError(e, 'Failed to update role permissions');
+        return false;
+      }
+    }
+
     setRoles((prev) =>
       prev.map((r) => {
         if (r.id !== roleId) return r;
@@ -407,11 +466,9 @@ export function ErpProvider({ children }) {
         return { ...r, permissions };
       })
     );
-    if (backendConnected) {
-      api.patch(`/roles/${roleId}/permissions`, { moduleId, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Access Control', 'Updated Permissions', `Toggled ${moduleId} access for role ${roleId}`);
     addToast('Role module permissions updated', 'success');
+    return true;
   };
 
   const addUser = async (payload) => {
@@ -503,29 +560,61 @@ export function ErpProvider({ children }) {
     return true;
   };
 
-  const toggleUserStatus = (userId) => {
+  const toggleUserStatus = async (userId) => {
     if (userId === currentUser?.id) {
       addToast('Cannot deactivate currently signed-in user.', 'warning');
-      return;
+      return false;
     }
+    if (backendConnected) {
+      try {
+        const { item } = await api.patch(`/users/${userId}/toggle`, { actor: actorPayload });
+        if (item) {
+          setUsers((prev) => prev.map((u) => (u.id === userId ? item : u)));
+        }
+        logAudit('Users & Roles', 'Status Changed', `Toggled active status for ${userId}`);
+        addToast('User status updated', 'info');
+        return true;
+      } catch (e) {
+        syncError(e, 'Failed to update user status');
+        return false;
+      }
+    }
+
     setUsers((prev) =>
       prev.map((u) => (u.id === userId ? { ...u, status: u.status === 'Active' ? 'Inactive' : 'Active' } : u))
     );
-    if (backendConnected) {
-      api.patch(`/users/${userId}/toggle`, { actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Users & Roles', 'Status Changed', `Toggled active status for ${userId}`);
+    return true;
   };
 
   // Customer actions
-  const addCustomer = (payload) => {
+  const addCustomer = async (payload) => {
     const duplicate = customers.find(
-      (c) => c.companyName.trim().toLowerCase() === payload.companyName.trim().toLowerCase()
+      (c) => c.companyName.trim().toLowerCase() === String(payload.companyName || '').trim().toLowerCase()
     );
     if (duplicate) {
       addToast(`Customer "${duplicate.companyName}" already exists (${duplicate.customerCode}).`, 'warning');
       return duplicate;
     }
+
+    if (backendConnected) {
+      try {
+        const { item, duplicate: serverDup } = await api.post('/customers', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setCustomers((prev) => upsertById(prev, item, true));
+        if (serverDup) {
+          addToast(`Customer "${item.companyName}" already exists (${item.customerCode}).`, 'warning');
+          return item;
+        }
+        logAudit('Customers', 'Customer Created', `Created ${item.companyName} (${item.customerCode})`);
+        addToast(`Customer ${item.companyName} created (${item.customerCode})`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save customer');
+        return null;
+      }
+    }
+
     const code = nextCode('CUST-', customers, 'customerCode');
     const newCust = {
       id: code,
@@ -535,43 +624,74 @@ export function ErpProvider({ children }) {
       ...payload
     };
     setCustomers((prev) => [newCust, ...prev]);
-    if (backendConnected) {
-      api
-        .post('/customers', { ...payload, actor: actorPayload })
-        .then(({ item }) => {
-          if (item && item.id !== code) {
-            setCustomers((prev) => [item, ...prev.filter((c) => c.id !== code && c.id !== item.id)]);
-          }
-        })
-        .catch((e) => syncError(e));
-    }
     logAudit('Customers', 'Customer Created', `Created ${newCust.companyName} (${code})`);
     addToast(`Customer ${newCust.companyName} created (${code})`, 'success');
     return newCust;
   };
 
-  const updateCustomer = (id, updates) => {
-    setCustomers((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
+  const updateCustomer = async (id, updates) => {
     if (backendConnected) {
-      api.put(`/customers/${id}`, { ...updates, actor: actorPayload }).catch((e) => syncError(e));
+      try {
+        const { item } = await api.put(`/customers/${id}`, { ...updates, actor: actorPayload });
+        if (item) {
+          setCustomers((prev) => prev.map((c) => (c.id === id ? item : c)));
+        }
+        logAudit('Customers', 'Customer Updated', `Updated customer profile ${id}`);
+        addToast('Customer details updated', 'success');
+        return item || true;
+      } catch (e) {
+        syncError(e, 'Failed to update customer');
+        return null;
+      }
     }
+
+    setCustomers((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
     logAudit('Customers', 'Customer Updated', `Updated customer profile ${id}`);
     addToast('Customer details updated', 'success');
+    return true;
   };
 
-  const toggleCustomerStatus = (id) => {
+  const toggleCustomerStatus = async (id) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.patch(`/customers/${id}/toggle`, { actor: actorPayload });
+        if (item) {
+          setCustomers((prev) => prev.map((c) => (c.id === id ? item : c)));
+        }
+        logAudit('Customers', 'Customer Status', `Toggled Active/Inactive status for ${id}`);
+        addToast('Customer status updated', 'info');
+        return item || true;
+      } catch (e) {
+        syncError(e, 'Failed to toggle customer status');
+        return null;
+      }
+    }
+
     setCustomers((prev) =>
       prev.map((c) => (c.id === id ? { ...c, status: c.status === 'Active' ? 'Inactive' : 'Active' } : c))
     );
-    if (backendConnected) {
-      api.patch(`/customers/${id}/toggle`, { actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Customers', 'Customer Status', `Toggled Active/Inactive status for ${id}`);
     addToast('Customer status updated', 'info');
+    return true;
   };
 
   // HVAC Projects & Service Jobs
-  const addJob = (payload) => {
+  const addJob = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/jobs', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setJobs((prev) => upsertById(prev, item, true));
+        const cust = customers.find((c) => c.id === item.customerId);
+        logAudit('Projects & Jobs', 'Job Created', `Created ${item.jobNumber} (${item.partName}) for ${cust?.companyName || item.customerId}`);
+        addToast(`Project / Job ${item.jobNumber} created`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to create project / job');
+        return null;
+      }
+    }
+
     const jobNumber = nextCode('JOB-2026-', jobs, 'jobNumber');
     const newJob = {
       id: jobNumber,
@@ -586,23 +706,28 @@ export function ErpProvider({ children }) {
       ...payload
     };
     setJobs((prev) => [newJob, ...prev]);
-    if (backendConnected) {
-      api
-        .post('/jobs', { ...payload, actor: actorPayload })
-        .then(({ item }) => {
-          if (item && item.id !== jobNumber) {
-            setJobs((prev) => [item, ...prev.filter((j) => j.id !== jobNumber)]);
-          }
-        })
-        .catch((e) => syncError(e));
-    }
     const cust = customers.find((c) => c.id === newJob.customerId);
     logAudit('Projects & Jobs', 'Job Created', `Created ${jobNumber} (${newJob.partName}) for ${cust?.companyName || newJob.customerId}`);
     addToast(`Project / Job ${jobNumber} created`, 'success');
     return newJob;
   };
 
-  const updateJob = (jobId, updates) => {
+  const updateJob = async (jobId, updates) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.patch(`/jobs/${jobId}`, { ...updates, actor: actorPayload });
+        if (item) {
+          setJobs((prev) => prev.map((j) => (j.id === jobId ? item : j)));
+        }
+        logAudit('Projects & Jobs', 'Job Updated', `Updated ${jobId}${updates.status ? ` → Status: ${updates.status}` : ''}`);
+        addToast(`Updated ${jobId}`, 'success');
+        return item || true;
+      } catch (e) {
+        syncError(e, 'Failed to update project / job');
+        return null;
+      }
+    }
+
     setJobs((prev) =>
       prev.map((j) => {
         if (j.id !== jobId) return j;
@@ -613,19 +738,37 @@ export function ErpProvider({ children }) {
         return merged;
       })
     );
-    if (backendConnected) {
-      api.patch(`/jobs/${jobId}`, { ...updates, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Projects & Jobs', 'Job Updated', `Updated ${jobId}${updates.status ? ` → Status: ${updates.status}` : ''}`);
     addToast(`Updated ${jobId}`, 'success');
+    return true;
   };
 
   // Site Work & Service Log actions
-  const addProductionEntry = (payload) => {
+  const addProductionEntry = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item, updatedJob } = await api.post('/site-logs', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setProductionEntries((prev) => upsertById(prev, item, true));
+        if (updatedJob) {
+          setJobs((prev) => prev.map((j) => (j.id === updatedJob.id ? updatedJob : j)));
+        }
+        logAudit(
+          'Site Work',
+          'Site Log Saved',
+          `${payload.jobId}: +${payload.completedQty} completed, ${payload.rejectedQty} rework (${payload.operatorName})`
+        );
+        addToast(`Site progress logged for ${payload.jobId}`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save site work log');
+        return null;
+      }
+    }
+
     const id = nextCode('SIT-', productionEntries, 'id');
     const entry = { id, date: todayISO(), ...payload };
     setProductionEntries((prev) => [entry, ...prev]);
-
     setJobs((prev) =>
       prev.map((j) => {
         if (j.id !== payload.jobId) return j;
@@ -646,20 +789,31 @@ export function ErpProvider({ children }) {
         };
       })
     );
-
-    if (backendConnected) {
-      api.post('/site-logs', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit(
       'Site Work',
       'Site Log Saved',
       `${payload.jobId}: +${payload.completedQty} completed, ${payload.rejectedQty} rework (${payload.operatorName})`
     );
     addToast(`Site progress logged for ${payload.jobId}`, 'success');
+    return entry;
   };
 
   // AMC & Service Contract actions
-  const addAmcContract = (payload) => {
+  const addAmcContract = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/amc', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setAmcContracts((prev) => upsertById(prev, item, true));
+        logAudit('AMC & Service', 'Contract Added', `Registered ${item.contractNumber} (${item.siteName})`);
+        addToast(`AMC Contract ${item.contractNumber} created`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save AMC contract');
+        return null;
+      }
+    }
+
     const id = nextCode('AMC-', amcContracts, 'id');
     const contractNumber = nextCode('AMC-2026-', amcContracts, 'contractNumber');
     const newAmc = {
@@ -670,23 +824,54 @@ export function ErpProvider({ children }) {
       ...payload
     };
     setAmcContracts((prev) => [newAmc, ...prev]);
-    if (backendConnected) {
-      api.post('/amc', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('AMC & Service', 'Contract Added', `Registered ${contractNumber} (${newAmc.siteName})`);
     addToast(`AMC Contract ${contractNumber} created`, 'success');
+    return newAmc;
   };
 
-  const updateAmcStatus = (contractId, status) => {
-    setAmcContracts((prev) => prev.map((c) => (c.id === contractId ? { ...c, status } : c)));
+  const updateAmcStatus = async (contractId, status) => {
     if (backendConnected) {
-      api.patch(`/amc/${contractId}/status`, { status, actor: actorPayload }).catch((e) => syncError(e));
+      try {
+        const { item } = await api.patch(`/amc/${contractId}/status`, { status, actor: actorPayload });
+        if (item) {
+          setAmcContracts((prev) => prev.map((c) => (c.id === contractId ? item : c)));
+        }
+        logAudit('AMC & Service', 'Status Changed', `AMC ${contractId} status → ${status}`);
+        addToast(`Contract ${contractId} marked ${status}`, 'info');
+        return item || true;
+      } catch (e) {
+        syncError(e, 'Failed to update AMC status');
+        return null;
+      }
     }
+
+    setAmcContracts((prev) => prev.map((c) => (c.id === contractId ? { ...c, status } : c)));
     logAudit('AMC & Service', 'Status Changed', `AMC ${contractId} status → ${status}`);
     addToast(`Contract ${contractId} marked ${status}`, 'info');
+    return true;
   };
 
-  const addServiceLog = (payload) => {
+  const addServiceLog = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item, updatedAmc, expense } = await api.post('/service-logs', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setServiceLogs((prev) => upsertById(prev, item, true));
+        if (updatedAmc) {
+          setAmcContracts((prev) => prev.map((c) => (c.id === updatedAmc.id ? updatedAmc : c)));
+        }
+        if (expense) {
+          setExpenses((prev) => upsertById(prev, expense, true));
+        }
+        logAudit('AMC & Service', `${payload.type} Logged`, `${payload.contractId}: ${payload.description}`);
+        addToast(`${payload.type} logged for ${payload.contractId}`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save service log');
+        return null;
+      }
+    }
+
     const id = nextCode('SRV-', serviceLogs, 'id');
     const rec = { id, date: todayISO(), ...payload };
     setServiceLogs((prev) => [rec, ...prev]);
@@ -718,15 +903,31 @@ export function ErpProvider({ children }) {
         ...prev
       ]);
     }
-    if (backendConnected) {
-      api.post('/service-logs', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('AMC & Service', `${payload.type} Logged`, `${payload.contractId}: ${payload.description}`);
     addToast(`${payload.type} logged for ${payload.contractId}`, 'success');
+    return rec;
   };
 
-  const completeServiceLog = (srvId) => {
+  const completeServiceLog = async (srvId) => {
     const target = serviceLogs.find((r) => r.id === srvId);
+    if (backendConnected) {
+      try {
+        const { item, updatedAmc } = await api.patch(`/service-logs/${srvId}/complete`, { actor: actorPayload });
+        if (item) {
+          setServiceLogs((prev) => prev.map((r) => (r.id === srvId ? item : r)));
+        }
+        if (updatedAmc) {
+          setAmcContracts((prev) => prev.map((c) => (c.id === updatedAmc.id ? updatedAmc : c)));
+        }
+        logAudit('AMC & Service', 'Service Completed', `Completed ${srvId}${target ? ` on ${target.contractId}` : ''}`);
+        addToast(`Marked ${srvId} completed`, 'success');
+        return item || true;
+      } catch (e) {
+        syncError(e, 'Failed to complete service log');
+        return null;
+      }
+    }
+
     setServiceLogs((prev) => prev.map((r) => (r.id === srvId ? { ...r, status: 'Completed' } : r)));
     if (target) {
       setAmcContracts((prev) =>
@@ -743,16 +944,31 @@ export function ErpProvider({ children }) {
             : c
         )
       );
-      if (backendConnected) {
-        api.patch(`/service-logs/${srvId}/complete`, { actor: actorPayload }).catch((e) => syncError(e));
-      }
       logAudit('AMC & Service', 'Service Completed', `Completed ${srvId} on ${target.contractId}`);
       addToast(`Marked ${srvId} completed`, 'success');
     }
+    return true;
   };
 
   // Materials & Stock Transactions
-  const addMaterial = (payload) => {
+  const addMaterial = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item, stockTx } = await api.post('/materials', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setMaterials((prev) => upsertById(prev, item, false));
+        if (stockTx) {
+          setStockTransactions((prev) => upsertById(prev, stockTx, true));
+        }
+        logAudit('HVAC Materials', 'Material Added', `Added ${item.name} (${item.size})`);
+        addToast(`Added material ${item.name}`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save material');
+        return null;
+      }
+    }
+
     const id = nextCode('MAT-', materials, 'id');
     const initialQty = Number(payload.stockQty || 0);
     const mat = { id, ...payload, stockQty: initialQty };
@@ -775,22 +991,41 @@ export function ErpProvider({ children }) {
         ...prev
       ]);
     }
-    if (backendConnected) {
-      api.post('/materials', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('HVAC Materials', 'Material Added', `Added ${mat.name} (${mat.size})`);
     addToast(`Added material ${mat.name}`, 'success');
+    return mat;
   };
 
-  const recordStockTransaction = (payload) => {
+  const recordStockTransaction = async (payload) => {
     const mat = materials.find((m) => m.id === payload.materialId);
-    if (!mat) return false;
+    if (!mat) {
+      addToast('Please select a valid material.', 'warning');
+      return false;
+    }
     const qty = Number(payload.quantity || 0);
     const scrap = Number(payload.scrapQty || 0);
     if (payload.type !== 'Inward' && qty > mat.stockQty) {
       addToast(`Insufficient stock for ${mat.name}. Available: ${mat.stockQty} ${mat.uom}`, 'error');
       return false;
     }
+
+    if (backendConnected) {
+      try {
+        const { item, updatedMaterial } = await api.post('/stock-transactions', { ...payload, actor: actorPayload });
+        if (!item) return false;
+        setStockTransactions((prev) => upsertById(prev, item, true));
+        if (updatedMaterial) {
+          setMaterials((prev) => prev.map((m) => (m.id === updatedMaterial.id ? updatedMaterial : m)));
+        }
+        logAudit('Inventory', `Stock ${payload.type}`, `${qty} ${mat.uom} of ${mat.name}${payload.jobId ? ` for ${payload.jobId}` : ''}`);
+        addToast(`Stock ${payload.type} recorded (${qty} ${mat.uom})`, 'success');
+        return true;
+      } catch (e) {
+        syncError(e, 'Failed to record stock transaction');
+        return false;
+      }
+    }
+
     const id = nextCode('STK-', stockTransactions, 'id');
     const tx = {
       id,
@@ -808,33 +1043,64 @@ export function ErpProvider({ children }) {
         return { ...m, stockQty: Math.max(0, m.stockQty + delta) };
       })
     );
-    if (backendConnected) {
-      api.post('/stock-transactions', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Inventory', `Stock ${payload.type}`, `${qty} ${mat.uom} of ${mat.name}${payload.jobId ? ` for ${payload.jobId}` : ''}`);
     addToast(`Stock ${payload.type} recorded (${qty} ${mat.uom})`, 'success');
     return true;
   };
 
   // HVAC Tools & Refrigerant Consumables
-  const addToolingItem = (payload) => {
-    const id = nextCode('TOL-', tooling, 'id');
-    setTooling((prev) => [...prev, { id, ...payload }]);
+  const addToolingItem = async (payload) => {
     if (backendConnected) {
-      api.post('/tooling', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
+      try {
+        const { item } = await api.post('/tooling', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setTooling((prev) => upsertById(prev, item, false));
+        logAudit('Tools & Refrigerant', 'Item Added', `Added ${item.name} (${item.id})`);
+        addToast(`Added ${item.name}`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save tool / refrigerant item');
+        return null;
+      }
     }
+
+    const id = nextCode('TOL-', tooling, 'id');
+    const newItem = { id, ...payload };
+    setTooling((prev) => [...prev, newItem]);
     logAudit('Tools & Refrigerant', 'Item Added', `Added ${payload.name} (${id})`);
     addToast(`Added ${payload.name}`, 'success');
+    return newItem;
   };
 
-  const recordToolingTransaction = (payload) => {
+  const recordToolingTransaction = async (payload) => {
     const tool = tooling.find((t) => t.id === payload.toolingId);
-    if (!tool) return false;
+    if (!tool) {
+      addToast('Please select a valid tool / refrigerant item.', 'warning');
+      return false;
+    }
     const qty = Number(payload.quantity || 0);
     if (payload.type !== 'Purchase' && qty > tool.stockQty) {
       addToast(`Insufficient balance (${tool.stockQty} ${tool.uom} available)`, 'error');
       return false;
     }
+
+    if (backendConnected) {
+      try {
+        const { item, updatedTooling } = await api.post('/tooling-logs', { ...payload, actor: actorPayload });
+        if (!item) return false;
+        setToolingLogs((prev) => upsertById(prev, item, true));
+        if (updatedTooling) {
+          setTooling((prev) => prev.map((t) => (t.id === updatedTooling.id ? updatedTooling : t)));
+        }
+        logAudit('Tools & Refrigerant', payload.type, `${qty} ${tool.uom} of ${tool.name}${payload.jobId ? ` → ${payload.jobId}` : ''}`);
+        addToast(`${payload.type} logged`, 'success');
+        return true;
+      } catch (e) {
+        syncError(e, 'Failed to save tooling transaction');
+        return false;
+      }
+    }
+
     const id = nextCode('TLG-', toolingLogs, 'id');
     setToolingLogs((prev) => [
       { id, date: todayISO(), unitCost: tool.unitCost, ...payload, quantity: qty },
@@ -845,16 +1111,40 @@ export function ErpProvider({ children }) {
         t.id === tool.id ? { ...t, stockQty: t.stockQty + (payload.type === 'Purchase' ? qty : -qty) } : t
       )
     );
-    if (backendConnected) {
-      api.post('/tooling-logs', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Tools & Refrigerant', payload.type, `${qty} ${tool.uom} of ${tool.name}${payload.jobId ? ` → ${payload.jobId}` : ''}`);
     addToast(`${payload.type} logged`, 'success');
     return true;
   };
 
   // Quotations
-  const addQuotation = (payload) => {
+  const addQuotation = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/quotations', {
+          terms: COMPANY_INFO.defaultTerms,
+          ...payload,
+          actor: actorPayload
+        });
+        if (!item) return null;
+        setQuotations((prev) => upsertById(prev, item, true));
+        logAudit(
+          'Quotations',
+          item.status === 'Draft' ? 'Draft Saved' : 'Quotation Created',
+          `${item.status === 'Draft' ? 'Saved draft' : 'Created'} ${item.quotationNumber} for ${item.partName}`
+        );
+        addToast(
+          item.status === 'Draft'
+            ? `Quotation ${item.quotationNumber} saved as draft`
+            : `Quotation ${item.quotationNumber} created`,
+          'success'
+        );
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save quotation');
+        return null;
+      }
+    }
+
     const quotationNumber = nextCode('QTN-2026-', quotations, 'quotationNumber');
     const qtn = {
       id: quotationNumber,
@@ -865,16 +1155,6 @@ export function ErpProvider({ children }) {
       ...payload
     };
     setQuotations((prev) => [qtn, ...prev]);
-    if (backendConnected) {
-      api
-        .post('/quotations', { ...qtn, actor: actorPayload })
-        .then(({ item }) => {
-          if (item && item.id !== quotationNumber) {
-            setQuotations((prev) => [item, ...prev.filter((q) => q.id !== quotationNumber && q.id !== item.id)]);
-          }
-        })
-        .catch((e) => syncError(e));
-    }
     logAudit('Quotations', qtn.status === 'Draft' ? 'Draft Saved' : 'Quotation Created', `${qtn.status === 'Draft' ? 'Saved draft' : 'Created'} ${quotationNumber} for ${payload.partName}`);
     addToast(
       qtn.status === 'Draft'
@@ -885,42 +1165,79 @@ export function ErpProvider({ children }) {
     return qtn;
   };
 
-  const updateQuotation = (id, payload) => {
-    setQuotations((prev) => prev.map((q) => (q.id === id ? { ...q, ...payload } : q)));
+  const updateQuotation = async (id, payload) => {
     if (backendConnected) {
-      api
-        .put(`/quotations/${id}`, { ...payload, actor: actorPayload })
-        .then(({ item }) => {
-          if (item) {
-            setQuotations((prev) => prev.map((q) => (q.id === id ? item : q)));
-          }
-        })
-        .catch((e) => syncError(e));
+      try {
+        const { item } = await api.put(`/quotations/${id}`, { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setQuotations((prev) => prev.map((q) => (q.id === id ? item : q)));
+        logAudit('Quotations', item.status === 'Draft' ? 'Draft Saved' : 'Quotation Updated', `Updated ${id} (${item.partName || ''})`);
+        addToast(
+          item.status === 'Draft' ? `Quotation ${id} saved as draft` : `Quotation ${id} updated`,
+          'success'
+        );
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to update quotation');
+        return null;
+      }
     }
+
+    setQuotations((prev) => prev.map((q) => (q.id === id ? { ...q, ...payload } : q)));
     logAudit('Quotations', payload.status === 'Draft' ? 'Draft Saved' : 'Quotation Updated', `Updated ${id} (${payload.partName || ''})`);
     addToast(
-      payload.status === 'Draft'
-        ? `Quotation ${id} saved as draft`
-        : `Quotation ${id} updated`,
+      payload.status === 'Draft' ? `Quotation ${id} saved as draft` : `Quotation ${id} updated`,
       'success'
     );
+    return true;
   };
 
-  const updateQuotationStatus = (id, status) => {
-    setQuotations((prev) => prev.map((q) => (q.id === id ? { ...q, status } : q)));
+  const updateQuotationStatus = async (id, status) => {
     if (backendConnected) {
-      api.patch(`/quotations/${id}/status`, { status, actor: actorPayload }).catch((e) => syncError(e));
+      try {
+        const { item } = await api.patch(`/quotations/${id}/status`, { status, actor: actorPayload });
+        if (item) {
+          setQuotations((prev) => prev.map((q) => (q.id === id ? item : q)));
+        }
+        logAudit('Quotations', 'Status Updated', `${id} marked ${status}`);
+        addToast(`Quotation ${id} marked ${status}`, 'info');
+        return item || true;
+      } catch (e) {
+        syncError(e, 'Failed to update quotation status');
+        return null;
+      }
     }
+
+    setQuotations((prev) => prev.map((q) => (q.id === id ? { ...q, status } : q)));
     logAudit('Quotations', 'Status Updated', `${id} marked ${status}`);
+    return true;
   };
 
-  const convertQuotationToJob = (qtnId) => {
+  const convertQuotationToJob = async (qtnId) => {
     const qtn = quotations.find((q) => q.id === qtnId);
     if (!qtn) return null;
     if (qtn.convertedJobId) {
       addToast(`Quotation already converted to ${qtn.convertedJobId}`, 'warning');
       return null;
     }
+
+    if (backendConnected) {
+      try {
+        const { job } = await api.post(`/quotations/${qtnId}/convert`, { actor: actorPayload });
+        if (!job) return null;
+        setJobs((prev) => upsertById(prev, job, true));
+        setQuotations((prev) =>
+          prev.map((q) => (q.id === qtnId ? { ...q, status: 'Converted', convertedJobId: job.id } : q))
+        );
+        logAudit('Quotations', 'Converted to Project', `Converted ${qtnId} → ${job.jobNumber}`);
+        addToast(`Converted ${qtnId} to ${job.jobNumber}`, 'success');
+        return job;
+      } catch (e) {
+        syncError(e, 'Failed to convert quotation to project');
+        return null;
+      }
+    }
+
     const gross = getQuotationGross(qtn);
     const totalLineQty =
       Array.isArray(qtn.items) && qtn.items.length > 0
@@ -969,17 +1286,28 @@ export function ErpProvider({ children }) {
     setQuotations((prev) =>
       prev.map((q) => (q.id === qtnId ? { ...q, status: 'Converted', convertedJobId: newJob.id } : q))
     );
-    if (backendConnected) {
-      api.post(`/quotations/${qtnId}/convert`, { actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Quotations', 'Converted to Project', `Converted ${qtnId} → ${newJob.jobNumber}`);
     addToast(`Converted ${qtnId} to ${newJob.jobNumber}`, 'success');
     return newJob;
   };
 
   // Invoices & Payments
-  const addInvoice = (payload) => {
+  const addInvoice = async (payload) => {
     const isProforma = payload.docType === 'Proforma';
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/invoices', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setInvoices((prev) => upsertById(prev, item, true));
+        logAudit('Billing', `${isProforma ? 'Proforma' : 'Tax'} Invoice Generated`, `Generated ${item.invoiceNumber}`);
+        addToast(`${isProforma ? 'Proforma' : 'Tax'} Invoice ${item.invoiceNumber} generated`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save invoice');
+        return null;
+      }
+    }
+
     const invNum = isProforma
       ? nextCode('PI-2026-', invoices.filter((i) => i.docType === 'Proforma'), 'id').replace('PI-2026-', '')
       : nextCode('INV-2026-', invoices.filter((i) => i.docType !== 'Proforma'), 'invoiceNumber');
@@ -994,78 +1322,158 @@ export function ErpProvider({ children }) {
       ...payload
     };
     setInvoices((prev) => [inv, ...prev]);
-    if (backendConnected) {
-      api.post('/invoices', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Billing', `${isProforma ? 'Proforma' : 'Tax'} Invoice Generated`, `Generated ${inv.invoiceNumber}`);
     addToast(`${isProforma ? 'Proforma' : 'Tax'} Invoice ${inv.invoiceNumber} generated`, 'success');
     return inv;
   };
 
-  const recordPayment = (payload) => {
+  const recordPayment = async (payload) => {
     const inv = invoices.find((i) => i.id === payload.invoiceId);
-    if (!inv) return;
+    if (!inv) {
+      addToast('Invoice not found.', 'error');
+      return null;
+    }
     const cust = customers.find((c) => c.id === inv.customerId);
     const taxable = getInvoiceTaxable(inv);
     const gst = computeGstSplit(taxable, cust?.state, inv.gstRate, inv.applyRoundOff);
     const amt = Number(payload.amount || 0);
+
+    if (backendConnected) {
+      try {
+        const { item, updatedInvoice } = await api.post('/payments', {
+          ...payload,
+          grandTotal: gst.grandTotal,
+          actor: actorPayload
+        });
+        if (!item) return null;
+        setPayments((prev) => upsertById(prev, item, true));
+        if (updatedInvoice) {
+          setInvoices((prev) => prev.map((i) => (i.id === updatedInvoice.id ? updatedInvoice : i)));
+        }
+        logAudit('Billing', 'Payment Receipt', `Received ₹${amt.toLocaleString('en-IN')} against ${inv.invoiceNumber}`);
+        addToast(`Payment of ₹${amt.toLocaleString('en-IN')} recorded`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to record payment');
+        return null;
+      }
+    }
+
     const newPaid = Math.min(gst.grandTotal, (inv.paidAmount || 0) + amt);
     const nextStatus = newPaid >= gst.grandTotal ? 'Paid' : newPaid > 0 ? 'Partial' : inv.status;
-
     const payId = nextCode('PAY-', payments, 'id');
-    setPayments((prev) => [
-      { id: payId, date: todayISO(), customerId: inv.customerId, ...payload, amount: amt },
-      ...prev
-    ]);
+    const rec = { id: payId, date: todayISO(), customerId: inv.customerId, ...payload, amount: amt };
+    setPayments((prev) => [rec, ...prev]);
     setInvoices((prev) =>
       prev.map((i) => (i.id === inv.id ? { ...i, paidAmount: newPaid, status: nextStatus } : i))
     );
-    if (backendConnected) {
-      api
-        .post('/payments', { ...payload, grandTotal: gst.grandTotal, actor: actorPayload })
-        .catch((e) => syncError(e));
-    }
     logAudit('Billing', 'Payment Receipt', `Received ₹${amt.toLocaleString('en-IN')} against ${inv.invoiceNumber}`);
     addToast(`Payment of ₹${amt.toLocaleString('en-IN')} recorded`, 'success');
+    return rec;
   };
 
   // Expenses
-  const addExpense = (payload) => {
+  const addExpense = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/expenses', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setExpenses((prev) => upsertById(prev, item, true));
+        logAudit('Expenses', 'Expense Recorded', `${item.category}: ₹${Number(item.amount).toLocaleString('en-IN')} (${item.description})`);
+        addToast(`Expense recorded: ${item.category}`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save expense');
+        return null;
+      }
+    }
+
     const id = nextCode('EXP-', expenses, 'id');
     const exp = { id, date: todayISO(), ...payload, amount: Number(payload.amount || 0) };
     setExpenses((prev) => [exp, ...prev]);
-    if (backendConnected) {
-      api.post('/expenses', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Expenses', 'Expense Recorded', `${exp.category}: ₹${exp.amount.toLocaleString('en-IN')} (${exp.description})`);
     addToast(`Expense recorded: ${exp.category}`, 'success');
+    return exp;
   };
 
   // Suppliers & Purchase Orders
-  const addSupplier = (payload) => {
-    const id = nextCode('SUP-', suppliers, 'id');
-    setSuppliers((prev) => [...prev, { id, outstandingBalance: 0, ...payload }]);
+  const addSupplier = async (payload) => {
     if (backendConnected) {
-      api.post('/suppliers', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
+      try {
+        const { item } = await api.post('/suppliers', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setSuppliers((prev) => upsertById(prev, item, false));
+        logAudit('Suppliers', 'Supplier Added', `Registered supplier ${item.name}`);
+        addToast(`Supplier ${item.name} added`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save supplier');
+        return null;
+      }
     }
+
+    const id = nextCode('SUP-', suppliers, 'id');
+    const sup = { id, outstandingBalance: 0, ...payload };
+    setSuppliers((prev) => [...prev, sup]);
     logAudit('Suppliers', 'Supplier Added', `Registered supplier ${payload.name}`);
     addToast(`Supplier ${payload.name} added`, 'success');
+    return sup;
   };
 
-  const addPurchaseOrder = (payload) => {
+  const addPurchaseOrder = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/purchase-orders', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setPurchaseOrders((prev) => upsertById(prev, item, true));
+        logAudit('Suppliers', 'PO Issued', `Issued ${item.poNumber} for ${item.itemName}`);
+        addToast(`Purchase Order ${item.poNumber} created`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to create purchase order');
+        return null;
+      }
+    }
+
     const poNumber = nextCode('PO-2026-', purchaseOrders, 'poNumber');
     const po = { id: poNumber, poNumber, date: todayISO(), status: 'Ordered', ...payload };
     setPurchaseOrders((prev) => [po, ...prev]);
-    if (backendConnected) {
-      api.post('/purchase-orders', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Suppliers', 'PO Issued', `Issued ${poNumber} for ${po.itemName}`);
     addToast(`Purchase Order ${poNumber} created`, 'success');
+    return po;
   };
 
-  const receivePurchaseOrder = (poId) => {
+  const receivePurchaseOrder = async (poId) => {
     const po = purchaseOrders.find((p) => p.id === poId);
-    if (!po || po.status === 'Received') return;
+    if (!po || po.status === 'Received') return null;
+
+    if (backendConnected) {
+      try {
+        const { po: updatedPo, supplier, stockTx, updatedMaterial } = await api.post(
+          `/purchase-orders/${poId}/receive`,
+          { actor: actorPayload }
+        );
+        if (updatedPo) {
+          setPurchaseOrders((prev) => prev.map((p) => (p.id === poId ? updatedPo : p)));
+        }
+        if (supplier) {
+          setSuppliers((prev) => prev.map((s) => (s.id === supplier.id ? supplier : s)));
+        }
+        if (stockTx) {
+          setStockTransactions((prev) => upsertById(prev, stockTx, true));
+        }
+        if (updatedMaterial) {
+          setMaterials((prev) => prev.map((m) => (m.id === updatedMaterial.id ? updatedMaterial : m)));
+        }
+        logAudit('Suppliers', 'PO Received', `Received ${po.poNumber}; updated supplier balance`);
+        addToast(`${po.poNumber} marked Received`, 'success');
+        return updatedPo;
+      } catch (e) {
+        syncError(e, 'Failed to receive purchase order');
+        return null;
+      }
+    }
+
     setPurchaseOrders((prev) => prev.map((p) => (p.id === poId ? { ...p, status: 'Received' } : p)));
     const poTotal = Number(po.quantity) * Number(po.unitPrice);
     setSuppliers((prev) =>
@@ -1095,19 +1503,39 @@ export function ErpProvider({ children }) {
         );
       }
     }
-    if (backendConnected) {
-      api.post(`/purchase-orders/${poId}/receive`, { actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Suppliers', 'PO Received', `Received ${po.poNumber}; updated supplier balance`);
     addToast(`${po.poNumber} marked Received`, 'success');
+    return true;
   };
 
-  const paySupplier = (supplierId, amount) => {
+  const paySupplier = async (supplierId, amount) => {
     const amt = Number(amount || 0);
+    const sup = suppliers.find((s) => s.id === supplierId);
+
+    if (backendConnected) {
+      try {
+        const { supplier, expense } = await api.post(`/suppliers/${supplierId}/pay`, {
+          amount: amt,
+          actor: actorPayload
+        });
+        if (supplier) {
+          setSuppliers((prev) => prev.map((s) => (s.id === supplierId ? supplier : s)));
+        }
+        if (expense) {
+          setExpenses((prev) => upsertById(prev, expense, true));
+        }
+        logAudit('Suppliers', 'Supplier Payment', `Paid ₹${amt.toLocaleString('en-IN')} to ${sup?.name || supplierId}`);
+        addToast(`Supplier payment of ₹${amt.toLocaleString('en-IN')} recorded`, 'success');
+        return supplier || true;
+      } catch (e) {
+        syncError(e, 'Failed to record supplier payment');
+        return null;
+      }
+    }
+
     setSuppliers((prev) =>
       prev.map((s) => (s.id === supplierId ? { ...s, outstandingBalance: Math.max(0, s.outstandingBalance - amt) } : s))
     );
-    const sup = suppliers.find((s) => s.id === supplierId);
     const expId = nextCode('EXP-', expenses, 'id');
     setExpenses((prev) => [
       {
@@ -1121,15 +1549,34 @@ export function ErpProvider({ children }) {
       },
       ...prev
     ]);
-    if (backendConnected) {
-      api.post(`/suppliers/${supplierId}/pay`, { amount: amt, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Suppliers', 'Supplier Payment', `Paid ₹${amt.toLocaleString('en-IN')} to ${sup?.name || supplierId}`);
     addToast(`Supplier payment of ₹${amt.toLocaleString('en-IN')} recorded`, 'success');
+    return true;
   };
 
   // Testing & Commissioning
-  const addInspection = (payload) => {
+  const addInspection = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item, updatedJob } = await api.post('/inspections', {
+          inspector: currentUser?.name || 'Engineer',
+          ...payload,
+          actor: actorPayload
+        });
+        if (!item) return null;
+        setInspections((prev) => upsertById(prev, item, true));
+        if (updatedJob) {
+          setJobs((prev) => prev.map((j) => (j.id === updatedJob.id ? updatedJob : j)));
+        }
+        logAudit('Testing & Commissioning', 'Report Logged', `${item.id} for ${payload.jobId}: ${payload.status}`);
+        addToast(`Commissioning Report ${item.id} saved`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save commissioning report');
+        return null;
+      }
+    }
+
     const id = nextCode('TC-2026-', inspections, 'id');
     const qc = { id, date: todayISO(), inspector: currentUser?.name || 'Engineer', ...payload };
     setInspections((prev) => [qc, ...prev]);
@@ -1142,25 +1589,38 @@ export function ErpProvider({ children }) {
         )
       );
     }
-    if (backendConnected) {
-      api.post('/inspections', { ...qc, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Testing & Commissioning', 'Report Logged', `${id} for ${payload.jobId}: ${payload.status}`);
     addToast(`Commissioning Report ${id} saved`, 'success');
+    return qc;
   };
 
   // Dispatch
-  const addDispatch = (payload) => {
+  const addDispatch = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item, updatedJob } = await api.post('/dispatches', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setDispatches((prev) => upsertById(prev, item, true));
+        if (updatedJob) {
+          setJobs((prev) => prev.map((j) => (j.id === updatedJob.id ? updatedJob : j)));
+        }
+        logAudit('Dispatch', 'Dispatched', `${item.dispatchNumber} for ${payload.jobId} (${payload.dispatchQty} Units)`);
+        addToast(`Site Dispatch ${item.dispatchNumber} recorded`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to record site dispatch');
+        return null;
+      }
+    }
+
     const dispatchNumber = nextCode('DC-2026-', dispatches, 'dispatchNumber');
     const challanNumber = nextCode('CHLN-2026-', dispatches, 'challanNumber');
     const rec = { id: dispatchNumber, dispatchNumber, challanNumber, date: todayISO(), ...payload };
     setDispatches((prev) => [rec, ...prev]);
     setJobs((prev) => prev.map((j) => (j.id === payload.jobId ? { ...j, status: 'Dispatched' } : j)));
-    if (backendConnected) {
-      api.post('/dispatches', { ...payload, actor: actorPayload }).catch((e) => syncError(e));
-    }
     logAudit('Dispatch', 'Dispatched', `${dispatchNumber} for ${payload.jobId} (${payload.dispatchQty} Units)`);
     addToast(`Site Dispatch ${dispatchNumber} recorded`, 'success');
+    return rec;
   };
 
   // Live computed metrics & notifications
@@ -1232,16 +1692,18 @@ export function ErpProvider({ children }) {
       ? Math.round((amcContracts.filter((c) => c.status === 'Active').length / amcContracts.length) * 100)
       : 0;
 
-    const decRevenue = invoiceDetails
-      .filter((i) => (i.date || '').startsWith('2026-12'))
+    const currentMonthKey = todayISO().slice(0, 7);
+    const currentMonthLabel = new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+    const monthRevenue = invoiceDetails
+      .filter((i) => (i.date || '').startsWith(currentMonthKey))
       .reduce((s, i) => s + i.taxable, 0);
-    const decExpense = expenses
-      .filter((e) => (e.date || '').startsWith('2026-12'))
+    const monthExpense = expenses
+      .filter((e) => (e.date || '').startsWith(currentMonthKey))
       .reduce((s, e) => s + Number(e.amount || 0), 0);
 
     const monthlySeries = [
       ...INITIAL_MONTHLY_HISTORY,
-      { month: 'Dec 2026*', revenue: decRevenue, expense: decExpense }
+      { month: `${currentMonthLabel}*`, revenue: monthRevenue, expense: monthExpense }
     ];
 
     const notifications = [
@@ -1313,46 +1775,6 @@ export function ErpProvider({ children }) {
     };
   }, [invoices, customers, suppliers, expenses, jobs, stockTransactions, toolingLogs, materials, tooling, amcContracts]);
 
-  const resetWorkspaceData = () => {
-    if (backendConnected) {
-      api
-        .post('/reset', {})
-        .then((data) => {
-          applyBootstrap(data);
-          addToast('PostgreSQL database cleared to fresh state', 'info');
-        })
-        .catch((e) => syncError(e));
-      return;
-    }
-    setRoles(INITIAL_ROLES);
-    setUsers(INITIAL_USERS);
-    setCurrentUser((prev) => (prev ? INITIAL_USERS[0] : null));
-    setCustomers(INITIAL_CUSTOMERS);
-    setSuppliers(INITIAL_SUPPLIERS);
-    setAmcContracts(INITIAL_AMC_CONTRACTS);
-    setServiceLogs(INITIAL_SERVICE_LOGS);
-    setMaterials(INITIAL_MATERIALS);
-    setStockTransactions(INITIAL_STOCK_TRANSACTIONS);
-    setTooling(INITIAL_TOOLING);
-    setToolingLogs(INITIAL_TOOLING_LOGS);
-    setJobs(INITIAL_JOBS);
-    setProductionEntries(INITIAL_SITE_LOGS);
-    setQuotations(INITIAL_QUOTATIONS);
-    setInvoices(INITIAL_INVOICES);
-    setPayments(INITIAL_PAYMENTS);
-    setExpenses(INITIAL_EXPENSES);
-    setPurchaseOrders(INITIAL_PURCHASE_ORDERS);
-    setInspections(INITIAL_INSPECTIONS);
-    setDispatches(INITIAL_DISPATCHES);
-    setAuditLogs(INITIAL_AUDIT_LOGS);
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // ignore
-    }
-    addToast('Workspace data reset to clean state', 'info');
-  };
-
   return (
     <ErpContext.Provider
       value={{
@@ -1363,6 +1785,9 @@ export function ErpProvider({ children }) {
         selectedGlobalEntity,
         setSelectedGlobalEntity,
         backendConnected,
+        backendChecking,
+        backendError,
+        refreshFromBackend,
         roles,
         users,
         currentUser,
@@ -1423,8 +1848,7 @@ export function ErpProvider({ children }) {
         toasts,
         addToast,
         dismissToast,
-        computed,
-        resetWorkspaceData
+        computed
       }}
     >
       {children}

@@ -1,6 +1,6 @@
 const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '');
 
-async function request(method, path, body, timeoutMs = 6000) {
+async function request(method, path, body, timeoutMs = 25000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -12,9 +12,22 @@ async function request(method, path, body, timeoutMs = 6000) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.error || `Request failed (${res.status})`);
+      const err = new Error(data.error || `Request failed (${res.status})`);
+      err.status = res.status;
+      err.isHttpError = true;
+      throw err;
     }
     return data;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      const timeoutErr = new Error('Server request timed out. Please check backend and database connectivity.');
+      timeoutErr.isNetworkError = true;
+      throw timeoutErr;
+    }
+    if (!err?.isHttpError) {
+      err.isNetworkError = true;
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -23,7 +36,7 @@ async function request(method, path, body, timeoutMs = 6000) {
 export const api = {
   baseUrl: API_BASE,
   get: (path, timeoutMs) => request('GET', path, undefined, timeoutMs),
-  post: (path, body) => request('POST', path, body),
-  put: (path, body) => request('PUT', path, body),
-  patch: (path, body) => request('PATCH', path, body)
+  post: (path, body, timeoutMs) => request('POST', path, body, timeoutMs),
+  put: (path, body, timeoutMs) => request('PUT', path, body, timeoutMs),
+  patch: (path, body, timeoutMs) => request('PATCH', path, body, timeoutMs)
 };

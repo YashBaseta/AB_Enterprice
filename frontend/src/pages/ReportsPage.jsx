@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
-import { downloadCSV, formatDate, formatINR, isJobDelayed } from '../utils/formatters';
+import { downloadCSV, formatDate, formatINR, isJobDelayed, todayISO } from '../utils/formatters';
 
 const REPORT_TYPES = [
   { id: 'customer_jobs', label: 'Client-wise HVAC Projects' },
@@ -208,7 +208,7 @@ export function ReportsPage() {
         <div className="card-header">
           <h3 className="card-title">{reportData.title}</h3>
           <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-            {reportData.rows.length} rows · Generated {formatDate('2026-12-08')}
+            {reportData.rows.length} rows · Generated {formatDate(todayISO())}
           </span>
         </div>
         <div className="table-wrap">

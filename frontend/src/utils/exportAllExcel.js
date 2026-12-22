@@ -210,7 +210,7 @@ export function exportAllErpToExcel(erp) {
         inv.referenceNo,
         inv.placeOfSupply,
         Number(inv.taxable || 0),
-        Number(inv.gstAmount || 0),
+        Number(inv.totalTax || 0),
         Number(inv.grandTotal || 0),
         Number(inv.paidAmount || 0),
         Number(inv.balance || 0),

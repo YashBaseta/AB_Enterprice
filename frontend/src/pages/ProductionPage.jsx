@@ -5,9 +5,10 @@ import { Modal } from '../components/Modal';
 import { formatDate, getStatusBadgeClass } from '../utils/formatters';
 
 export function ProductionPage() {
-  const { jobs, amcContracts, users, productionEntries, addProductionEntry } = useErp();
+  const { jobs, amcContracts, users, productionEntries, addProductionEntry, addToast } = useErp();
   const [tab, setTab] = useState('entries');
   const [showModal, setShowModal] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const activeJobs = jobs.filter((j) => !['Completed', 'Dispatched', 'Closed', 'Cancelled'].includes(j.status));
   const technicians = users.filter((u) => u.status === 'Active');
@@ -42,17 +43,29 @@ export function ProductionPage() {
     return Object.values(map);
   }, [productionEntries]);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    addProductionEntry({
-      ...form,
-      plannedQty: Number(form.plannedQty),
-      completedQty: Number(form.completedQty),
-      rejectedQty: Number(form.rejectedQty),
-      productionTimeHrs: Number(form.productionTimeHrs),
-      downtimeHrs: Number(form.downtimeHrs)
-    });
-    setShowModal(false);
+    if (saving) return;
+    const jobId = form.jobId || activeJobs[0]?.id || jobs[0]?.id || '';
+    if (!jobId) {
+      addToast('Please create a Project / Job first before logging site work.', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await addProductionEntry({
+        ...form,
+        jobId,
+        plannedQty: Number(form.plannedQty),
+        completedQty: Number(form.completedQty),
+        rejectedQty: Number(form.rejectedQty),
+        productionTimeHrs: Number(form.productionTimeHrs),
+        downtimeHrs: Number(form.downtimeHrs)
+      });
+      if (saved) setShowModal(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -65,7 +78,18 @@ export function ProductionPage() {
           </p>
         </div>
         <div className="page-actions">
-          <button type="button" className="btn btn-primary" onClick={() => setShowModal(true)}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setForm((prev) => ({
+                ...prev,
+                jobId: prev.jobId || activeJobs[0]?.id || jobs[0]?.id || '',
+                operatorName: prev.operatorName || technicians.find((u) => u.roleId === 'role-operator')?.name || technicians[0]?.name || ''
+              }));
+              setShowModal(true);
+            }}
+          >
             <Icon name="plus" size={16} /> Log Daily Site Work
           </button>
         </div>
@@ -213,7 +237,9 @@ export function ProductionPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowModal(false)}>Cancel</button>
-              <button type="submit" form="prod-form" className="btn btn-primary">Save Site Entry</button>
+              <button type="submit" form="prod-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Save Site Entry'}
+              </button>
             </>
           }
         >

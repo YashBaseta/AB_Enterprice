@@ -5,8 +5,9 @@ import { Modal } from '../components/Modal';
 import { formatDate, getStatusBadgeClass } from '../utils/formatters';
 
 export function QualityPage() {
-  const { inspections, jobs, addInspection } = useErp();
+  const { inspections, jobs, addInspection, addToast } = useErp();
   const [showModal, setShowModal] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
     jobId: jobs[0]?.id || '',
@@ -22,27 +23,38 @@ export function QualityPage() {
     notes: ''
   });
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    addInspection({
-      jobId: form.jobId,
-      drawingRevision: form.drawingRevision,
-      inspectedQty: Number(form.inspectedQty),
-      acceptedQty: Number(form.acceptedQty),
-      rejectedQty: Number(form.rejectedQty),
-      reworkQty: Number(form.reworkQty),
-      status: form.status,
-      parameters: [
-        {
-          name: form.paramName,
-          limit: form.paramLimit,
-          measured: form.paramMeasured,
-          result: form.status === 'Failed' ? 'NG' : 'OK'
-        }
-      ],
-      notes: form.notes
-    });
-    setShowModal(false);
+    if (saving) return;
+    const jobId = form.jobId || jobs[0]?.id || '';
+    if (!jobId) {
+      addToast('Please create a Project / Job first before logging a commissioning test.', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await addInspection({
+        jobId,
+        drawingRevision: form.drawingRevision,
+        inspectedQty: Number(form.inspectedQty),
+        acceptedQty: Number(form.acceptedQty),
+        rejectedQty: Number(form.rejectedQty),
+        reworkQty: Number(form.reworkQty),
+        status: form.status,
+        parameters: [
+          {
+            name: form.paramName,
+            limit: form.paramLimit,
+            measured: form.paramMeasured,
+            result: form.status === 'Failed' ? 'NG' : 'OK'
+          }
+        ],
+        notes: form.notes
+      });
+      if (saved) setShowModal(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -55,7 +67,19 @@ export function QualityPage() {
           </p>
         </div>
         <div className="page-actions">
-          <button type="button" className="btn btn-primary" onClick={() => setShowModal(true)}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              const firstJob = jobs[0];
+              setForm((prev) => ({
+                ...prev,
+                jobId: prev.jobId || firstJob?.id || '',
+                drawingRevision: prev.drawingRevision || firstJob?.drawingRevision || 'Rev A'
+              }));
+              setShowModal(true);
+            }}
+          >
             <Icon name="plus" size={16} /> New Commissioning Test
           </button>
         </div>
@@ -125,7 +149,9 @@ export function QualityPage() {
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowModal(false)}>Cancel</button>
-              <button type="submit" form="qc-form" className="btn btn-primary">Save Test Report</button>
+              <button type="submit" form="qc-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Save Test Report'}
+              </button>
             </>
           }
         >

@@ -23,7 +23,8 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
     updateJob,
     productionEntries,
     inspections,
-    computed
+    computed,
+    addToast
   } = useErp();
 
   const [search, setSearch] = useState('');
@@ -35,6 +36,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedJob, setSelectedJob] = useState(null);
+  const [saving, setSaving] = useState(false);
 
   const [custSearch, setCustSearch] = useState('');
   const [showQuickNewCust, setShowQuickNewCust] = useState(customers.length === 0);
@@ -123,52 +125,84 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
     return list;
   }, [jobs, customers, search, statusFilter, verticalFilter, priorityFilter, delayedOnly, sortBy]);
 
-  const handleCreateJob = (e) => {
+  const handleCreateJob = async (e) => {
     e.preventDefault();
-    const ops = jobForm.operationsText
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    if (saving) return;
+    setSaving(true);
+    try {
+      let targetCustomerId = jobForm.customerId;
+      if ((showQuickNewCust || !targetCustomerId) && quickCust.companyName.trim()) {
+        const created = await addCustomer({
+          ...quickCust,
+          whatsapp: quickCust.mobile,
+          email: '',
+          address: '',
+          notes: 'Created from HVAC Project order screen'
+        });
+        if (!created?.id) return;
+        targetCustomerId = created.id;
+        setJobForm((prev) => ({ ...prev, customerId: created.id }));
+        setShowQuickNewCust(false);
+        setQuickCust({ companyName: '', contactPerson: '', mobile: '', gstNumber: '', state: 'Gujarat' });
+      }
+      if (!targetCustomerId) {
+        addToast('Please select or create a Customer first.', 'warning');
+        return;
+      }
 
-    addJob({
-      customerId: jobForm.customerId,
-      customerPoNumber: jobForm.customerPoNumber,
-      businessLine: jobForm.businessLine,
-      partName: jobForm.partName,
-      drawingNumber: jobForm.drawingNumber,
-      drawingRevision: jobForm.drawingRevision,
-      partDescription: jobForm.partDescription,
-      materialGrade: jobForm.materialGrade,
-      rawMaterialSize: jobForm.rawMaterialSize,
-      siteLocation: jobForm.siteLocation,
-      quantity: Number(jobForm.quantity),
-      machineId: jobForm.machineId,
-      operations: ops,
-      ratePerPiece: Number(jobForm.ratePerPiece),
-      estimatedCostPerPiece: Number(jobForm.estimatedCostPerPiece),
-      estimatedMachiningTimeHrs: Number(jobForm.estimatedMachiningTimeHrs),
-      startDate: jobForm.startDate,
-      expectedDeliveryDate: jobForm.expectedDeliveryDate,
-      priority: jobForm.priority,
-      status: jobForm.status,
-      specialInstructions: jobForm.specialInstructions,
-      attachments: jobForm.attachmentName ? [jobForm.attachmentName] : []
-    });
-    setShowCreateModal(false);
+      const ops = jobForm.operationsText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const saved = await addJob({
+        customerId: targetCustomerId,
+        customerPoNumber: jobForm.customerPoNumber,
+        businessLine: jobForm.businessLine,
+        partName: jobForm.partName,
+        drawingNumber: jobForm.drawingNumber,
+        drawingRevision: jobForm.drawingRevision,
+        partDescription: jobForm.partDescription,
+        materialGrade: jobForm.materialGrade,
+        rawMaterialSize: jobForm.rawMaterialSize,
+        siteLocation: jobForm.siteLocation,
+        quantity: Number(jobForm.quantity),
+        machineId: jobForm.machineId,
+        operations: ops,
+        ratePerPiece: Number(jobForm.ratePerPiece),
+        estimatedCostPerPiece: Number(jobForm.estimatedCostPerPiece),
+        estimatedMachiningTimeHrs: Number(jobForm.estimatedMachiningTimeHrs),
+        startDate: jobForm.startDate,
+        expectedDeliveryDate: jobForm.expectedDeliveryDate,
+        priority: jobForm.priority,
+        status: jobForm.status,
+        specialInstructions: jobForm.specialInstructions,
+        attachments: jobForm.attachmentName ? [jobForm.attachmentName] : []
+      });
+      if (saved) setShowCreateModal(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleQuickAddCustomer = () => {
-    if (!quickCust.companyName.trim()) return;
-    const created = addCustomer({
-      ...quickCust,
-      whatsapp: quickCust.mobile,
-      email: '',
-      address: '',
-      notes: 'Created from HVAC Project order screen'
-    });
-    setJobForm((prev) => ({ ...prev, customerId: created.id }));
-    setShowQuickNewCust(false);
-    setQuickCust({ companyName: '', contactPerson: '', mobile: '', gstNumber: '', state: 'Gujarat' });
+  const handleQuickAddCustomer = async () => {
+    if (!quickCust.companyName.trim() || saving) return;
+    setSaving(true);
+    try {
+      const created = await addCustomer({
+        ...quickCust,
+        whatsapp: quickCust.mobile,
+        email: '',
+        address: '',
+        notes: 'Created from HVAC Project order screen'
+      });
+      if (!created?.id) return;
+      setJobForm((prev) => ({ ...prev, customerId: created.id }));
+      setShowQuickNewCust(false);
+      setQuickCust({ companyName: '', contactPerson: '', mobile: '', gstNumber: '', state: 'Gujarat' });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -185,6 +219,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
             type="button"
             className="btn btn-primary"
             onClick={() => {
+              setJobForm((prev) => ({ ...prev, customerId: prev.customerId || customers[0]?.id || '' }));
               setShowQuickNewCust(customers.length === 0);
               setShowCreateModal(true);
             }}
@@ -319,8 +354,8 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
           footer={
             <>
               <button type="button" className="btn btn-secondary" onClick={() => setShowCreateModal(false)}>Cancel</button>
-              <button type="submit" form="create-job-form" className="btn btn-primary">
-                Create Project / Job
+              <button type="submit" form="create-job-form" className="btn btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Create Project / Job'}
               </button>
             </>
           }
@@ -486,10 +521,12 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                   className="select"
                   style={{ width: 'auto' }}
                   value={selectedJob.status}
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const next = e.target.value;
-                    updateJob(selectedJob.id, { status: next });
-                    setSelectedJob((prev) => ({ ...prev, status: next }));
+                    const updated = await updateJob(selectedJob.id, { status: next });
+                    if (updated) {
+                      setSelectedJob((prev) => ({ ...prev, status: next }));
+                    }
                   }}
                 >
                   {JOB_STATUSES.map((s) => (
@@ -534,7 +571,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                     <div><strong>Vertical:</strong> {selectedJob.businessLine}</div>
                     <div><strong>Site:</strong> {selectedJob.siteLocation || cust?.address}</div>
                     <div><strong>PO #:</strong> <span className="mono">{selectedJob.customerPoNumber}</span></div>
-                    <div><strong>System Spec:</strong> {selectedJob.materialGrade} ({selectedJob.rawMaterialSize})</div>
+                    <div><strong>System Spec:</strong> {selectedJob.materialGrade}{selectedJob.rawMaterialSize ? ` (${selectedJob.rawMaterialSize})` : ''}</div>
                     <div><strong>Start / Due:</strong> {formatDate(selectedJob.startDate)} → {formatDate(selectedJob.expectedDeliveryDate)}</div>
                   </div>
                   {selectedJob.specialInstructions && (

@@ -64,6 +64,7 @@ export function ExcelQuoteModal({ onClose, onSaved }) {
   const [boqRows, setBoqRows] = useState([]);
   const [parseError, setParseError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const [customerId, setCustomerId] = useState(customers[0]?.id || '');
   const [showQuickCust, setShowQuickCust] = useState(customers.length === 0);
@@ -146,21 +147,22 @@ export function ExcelQuoteModal({ onClose, onSaved }) {
     return { count: activeRows.length, supplyTotal, instaTotal, taxable, ...gst };
   }, [boqRows, selectedCustomer, quickCust.state, meta.gstRate]);
 
-  const ensureCustomerId = () => {
-    if (customerId) return customerId;
+  const ensureCustomerId = async () => {
+    if (!showQuickCust) return customerId || customers[0]?.id || '';
     if (quickCust.companyName.trim()) {
-      const created = addCustomer({
+      const created = await addCustomer({
         ...quickCust,
         whatsapp: quickCust.mobile,
         email: '',
         address: meta.siteName || '',
         notes: 'Created during Excel BOQ Quotation import'
       });
+      if (!created?.id) return '';
       setCustomerId(created.id);
       setShowQuickCust(false);
       return created.id;
     }
-    return '';
+    return customerId || '';
   };
 
   const handleExportExcel = () => {
@@ -174,48 +176,55 @@ export function ExcelQuoteModal({ onClose, onSaved }) {
     addToast(`Downloaded filled Excel: ${outName}`, 'success');
   };
 
-  const saveExcelQuotation = (targetStatus) => {
+  const saveExcelQuotation = async (targetStatus) => {
+    if (saving) return;
     const activeRows = boqRows.filter((r) => r.included && !r.isHeaderOrSection);
     if (activeRows.length === 0) {
       addToast('Please select at least one BOQ row to save as Quotation.', 'warning');
       return;
     }
-    const custId = ensureCustomerId();
-    if (!custId && targetStatus !== 'Draft') {
-      addToast('Please select or enter a Customer Name first.', 'warning');
-      return;
+    setSaving(true);
+    try {
+      const custId = await ensureCustomerId();
+      if (!custId && targetStatus !== 'Draft') {
+        addToast('Please select or enter a Customer Name first.', 'warning');
+        return;
+      }
+
+      const items = activeRows.map((r) => ({
+        section: r.section || 'HVAC BOQ',
+        description: r.description,
+        size: r.size || '-',
+        qty: Number(r.qty || 1),
+        unit: r.unit || 'NOS',
+        supplyRate: Number(r.supplyRate || 0),
+        instaRate: Number(r.instaRate || 0)
+      }));
+
+      const totalQty = items.reduce((s, it) => s + it.qty, 0);
+      const qtn = await addQuotation({
+        customerId: custId || '',
+        siteName: meta.siteName,
+        businessLine: meta.businessLine,
+        partName: meta.partName || `Customer BOQ (${parsedWorkbook?.fileName || 'Excel'})`,
+        drawingNumber: parsedWorkbook?.fileName || 'Excel BOQ',
+        materialGrade: 'As per Customer Excel BOQ',
+        quantity: totalQty || 1,
+        rate: totals.taxable,
+        discountPercent: 0,
+        gstRate: Number(meta.gstRate),
+        validUntil: meta.validUntil,
+        terms: COMPANY_INFO.defaultTerms,
+        status: targetStatus,
+        items
+      });
+      if (!qtn) return;
+
+      onSaved?.(qtn);
+      onClose();
+    } finally {
+      setSaving(false);
     }
-
-    const items = activeRows.map((r) => ({
-      section: r.section || 'HVAC BOQ',
-      description: r.description,
-      size: r.size || '-',
-      qty: Number(r.qty || 1),
-      unit: r.unit || 'NOS',
-      supplyRate: Number(r.supplyRate || 0),
-      instaRate: Number(r.instaRate || 0)
-    }));
-
-    const totalQty = items.reduce((s, it) => s + it.qty, 0);
-    const qtn = addQuotation({
-      customerId: custId || '',
-      siteName: meta.siteName,
-      businessLine: meta.businessLine,
-      partName: meta.partName || `Customer BOQ (${parsedWorkbook?.fileName || 'Excel'})`,
-      drawingNumber: parsedWorkbook?.fileName || 'Excel BOQ',
-      materialGrade: 'As per Customer Excel BOQ',
-      quantity: totalQty || 1,
-      rate: totals.taxable,
-      discountPercent: 0,
-      gstRate: Number(meta.gstRate),
-      validUntil: meta.validUntil,
-      terms: COMPANY_INFO.defaultTerms,
-      status: targetStatus,
-      items
-    });
-
-    onSaved?.(qtn);
-    onClose();
   };
 
   const handleSaveQuotation = (e) => {
@@ -250,12 +259,13 @@ export function ExcelQuoteModal({ onClose, onSaved }) {
                   type="button"
                   className="btn btn-secondary"
                   style={{ borderColor: 'var(--blue)', color: 'var(--blue)' }}
+                  disabled={saving}
                   onClick={() => saveExcelQuotation('Draft')}
                 >
-                  Save as Draft
+                  {saving ? 'Saving...' : 'Save as Draft'}
                 </button>
-                <button type="submit" form="excel-boq-form" className="btn btn-primary">
-                  Save Quotation in ERP
+                <button type="submit" form="excel-boq-form" className="btn btn-primary" disabled={saving}>
+                  {saving ? 'Saving...' : 'Save Quotation in ERP'}
                 </button>
               </>
             )}

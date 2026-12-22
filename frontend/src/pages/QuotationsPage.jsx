@@ -318,7 +318,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
 
   return (
     <div>
-      <div className="page-header">
+      <div className="page-header no-print">
         <div>
           <h1 className="page-title">Quotations &amp; HVAC BOQ Offers</h1>
           <p className="page-subtitle">
@@ -344,7 +344,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
         </div>
       </div>
 
-      <div className="card">
+      <div className="card no-print">
         <div className="toolbar">
           <input
             className="input"
@@ -731,6 +731,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
       {previewQtn && (
         <Modal
           large
+          printable
           title={`Quotation Preview — ${previewQtn.quotationNumber}`}
           onClose={() => setPreviewQtn(null)}
           footer={
@@ -870,7 +871,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                   );
                 })}
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginTop: 12, gap: 16 }}>
+                <div className="print-keep-together" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginTop: 12, gap: 16 }}>
                   <div style={{ flex: 1, fontSize: 11, whiteSpace: 'pre-line', border: '1px solid #cbd5e1', padding: 10 }}>
                     <strong>TERMS &amp; CONDITIONS :</strong>
                     <div style={{ marginTop: 4 }}>{previewQtn.terms}</div>

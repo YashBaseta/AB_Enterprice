@@ -46,7 +46,7 @@ export function DispatchPage() {
 
   return (
     <div>
-      <div className="page-header">
+      <div className="page-header no-print">
         <div>
           <h1 className="page-title">Material Dispatch &amp; Site Challans</h1>
           <p className="page-subtitle">
@@ -72,7 +72,7 @@ export function DispatchPage() {
         </div>
       </div>
 
-      <div className="card table-wrap">
+      <div className="card table-wrap no-print">
         <table className="table">
           <thead>
             <tr>
@@ -181,6 +181,7 @@ export function DispatchPage() {
       {previewDc && (
         <Modal
           large
+          printable
           title={`Delivery Challan — ${previewDc.challanNumber}`}
           onClose={() => setPreviewDc(null)}
           footer={

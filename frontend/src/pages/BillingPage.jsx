@@ -105,7 +105,7 @@ export function BillingPage() {
 
   return (
     <div>
-      <div className="page-header">
+      <div className="page-header no-print">
         <div>
           <h1 className="page-title">Proforma &amp; GST Tax Invoices</h1>
           <p className="page-subtitle">
@@ -138,7 +138,7 @@ export function BillingPage() {
         </div>
       </div>
 
-      <div className="tabs">
+      <div className="tabs no-print">
         <button type="button" className={`tab-btn ${tab === 'invoices' ? 'active' : ''}`} onClick={() => setTab('invoices')}>
           Invoices &amp; Proforma ({computed.invoiceDetails.length})
         </button>
@@ -151,7 +151,7 @@ export function BillingPage() {
       </div>
 
       {tab === 'invoices' && (
-        <div className="card table-wrap">
+        <div className="card table-wrap no-print">
           <table className="table">
             <thead>
               <tr>
@@ -230,7 +230,7 @@ export function BillingPage() {
       )}
 
       {tab === 'receipts' && (
-        <div className="card table-wrap">
+        <div className="card table-wrap no-print">
           <table className="table">
             <thead>
               <tr>
@@ -271,7 +271,7 @@ export function BillingPage() {
       )}
 
       {tab === 'outstanding' && (
-        <div className="card table-wrap">
+        <div className="card table-wrap no-print">
           <table className="table">
             <thead>
               <tr>
@@ -594,6 +594,7 @@ export function BillingPage() {
       {previewInv && (
         <Modal
           large
+          printable
           title={`${previewInv.docType === 'Proforma' ? 'PROFORMA INVOICE' : 'TAX INVOICE'} — ${previewInv.invoiceNumber}`}
           onClose={() => setPreviewInv(null)}
           footer={
@@ -696,10 +697,10 @@ export function BillingPage() {
                         <td className="mono" style={{ textAlign: 'right' }}>{formatINRDecimal(previewInv.igst)}</td>
                       </tr>
                     )}
-                    {previewInv.roundOff !== 0 && (
+                    {Number(previewInv.roundOff || 0) !== 0 && (
                       <tr>
                         <td colSpan={5} style={{ textAlign: 'right' }}>ROUND OFF</td>
-                        <td className="mono" style={{ textAlign: 'right' }}>{previewInv.roundOff.toFixed(2)}</td>
+                        <td className="mono" style={{ textAlign: 'right' }}>{Number(previewInv.roundOff).toFixed(2)}</td>
                       </tr>
                     )}
                     <tr style={{ background: '#f8fafc' }}>
@@ -768,7 +769,7 @@ export function BillingPage() {
                   <strong>Tax Amount (in words):</strong> {numberToIndianWords(previewInv.totalTax)}
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', border: '1px solid #cbd5e1', fontSize: 11 }}>
+                <div className="print-keep-together" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', border: '1px solid #cbd5e1', fontSize: 11 }}>
                   <div style={{ padding: 8, borderRight: '1px solid #cbd5e1' }}>
                     <strong>Declaration &amp; Bank Details</strong>
                     <div>We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</div>

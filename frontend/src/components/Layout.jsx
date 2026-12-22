@@ -118,11 +118,11 @@ export function Layout({ children }) {
   return (
     <div className="app-shell">
       <div
-        className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`}
+        className={`sidebar-overlay no-print ${mobileOpen ? 'open' : ''}`}
         onClick={() => setMobileOpen(false)}
       />
 
-      <aside className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
+      <aside className={`sidebar no-print ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
         <div className="sidebar-brand">
           <BrandLogo variant="sidebar" collapsed={collapsed} />
         </div>

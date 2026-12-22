@@ -45,11 +45,19 @@ pool.on('error', (err) => {
 
 async function checkDatabase() {
   try {
-    await pool.query('SELECT 1');
-    console.log('Database is active');
+    await pool.query('SELECT id FROM roles LIMIT 1');
     return true;
   } catch (error) {
-    console.error('Database check failed:', error);
+    if (error?.code === '42P01') {
+      try {
+        await pool.query('SELECT 1');
+        return true;
+      } catch (innerErr) {
+        console.error('Database check failed:', innerErr.message);
+        return false;
+      }
+    }
+    console.error('Database check failed:', error.message);
     return false;
   }
 }

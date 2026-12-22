@@ -1,0 +1,39 @@
+name: Keep Supabase & API Alive
+
+on:
+  schedule:
+    # Runs every 2 days at 03:30 UTC to prevent Supabase free-tier 7-day pause
+    - cron: '30 3 */2 * *'
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping deployed backend health endpoint (if configured)
+        env:
+          API_HEALTH_URL: ${{ secrets.API_HEALTH_URL }}
+        run: |
+          if [ -z "$API_HEALTH_URL" ]; then
+            echo "API_HEALTH_URL secret not set; skipping API health ping."
+            exit 0
+          fi
+          echo "Pinging $API_HEALTH_URL ..."
+          curl -fsS --retry 3 --retry-delay 10 --max-time 60 "$API_HEALTH_URL"
+          echo ""
+
+      - name: Ping Supabase REST table query directly (if configured)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then
+            echo "SUPABASE_URL or SUPABASE_*_KEY secret not set; skipping direct Supabase query."
+            exit 0
+          fi
+          echo "Querying Supabase roles table..."
+          curl -fsS --retry 3 --retry-delay 5 --max-time 30 \
+            "${SUPABASE_URL%/}/rest/v1/roles?select=id&limit=1" \
+            -H "apikey: ${SUPABASE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_KEY}"
+          echo ""

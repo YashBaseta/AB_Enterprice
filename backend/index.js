@@ -417,13 +417,68 @@ function withTx(handler) {
   };
 }
 
-app.get('/api/health', async (_req, res) => {
-  try {
-    await pool.query('SELECT 1');
-    res.json({ ok: true, database: 'postgresql' });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+let dbReady = false;
+let dbInitError = null;
+let initInFlight = null;
+
+async function ensureDatabaseReady() {
+  if (dbReady) return true;
+  if (!initInFlight) {
+    initInFlight = initDatabase()
+      .then(() => {
+        dbReady = true;
+        dbInitError = null;
+        console.log('PostgreSQL schema and defaults ready');
+        return true;
+      })
+      .catch((err) => {
+        dbReady = false;
+        dbInitError = err?.message || 'Database initialization failed';
+        console.error('Database initialization failed:', dbInitError);
+        return false;
+      })
+      .finally(() => {
+        initInFlight = null;
+      });
   }
+  return initInFlight;
+}
+
+app.get('/', (_req, res) => {
+  res.json({ ok: true, service: 'ab-enterprise-hvac-api', dbReady });
+});
+
+app.get('/api/health', async (_req, res) => {
+  const ok = await checkDatabase();
+  if (ok && !dbReady) {
+    await ensureDatabaseReady();
+  }
+  if (!ok) {
+    return res.status(503).json({
+      ok: false,
+      database: 'postgresql',
+      initialized: dbReady,
+      error: dbInitError || 'Database unreachable'
+    });
+  }
+  return res.json({
+    ok: true,
+    database: 'postgresql',
+    initialized: dbReady,
+    uptimeSec: Math.round(process.uptime())
+  });
+});
+
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health') return next();
+  if (dbReady) return next();
+  const ok = await ensureDatabaseReady();
+  if (!ok) {
+    return res.status(503).json({
+      error: 'Database is waking up or unreachable. Please retry in a few seconds.'
+    });
+  }
+  return next();
 });
 
 app.get('/api/bootstrap', async (_req, res) => {
@@ -1284,18 +1339,86 @@ app.post('/api/dispatches', withTx(async (req, client) => {
   return { item: mapDispatch(rows[0]), updatedJob: jobRes.rows[0] ? mapJob(jobRes.rows[0]) : null };
 }));
 
-const KEEP_ALIVE_INTERVAL_MS = Number(process.env.DB_KEEPALIVE_INTERVAL_MS) || 12 * 60 * 60 * 1000;
+function parseKeepAliveIntervalMs(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return 4 * 60 * 60 * 1000;
+  }
+  const clean = String(raw).trim().toLowerCase();
+  if (clean === '0' || clean === 'false' || clean === 'off') {
+    return 0;
+  }
+  const parsed = Number(clean);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return 4 * 60 * 60 * 1000;
+  }
+  return Math.max(60 * 1000, parsed);
+}
 
-initDatabase()
-  .then(() => {
-    app.listen(PORT, () => {
-      console.log(`AB ENTERPRISE HVAC API listening on http://localhost:${PORT}`);
-    });
-    // Periodic keep-alive query so free-tier PostgreSQL (e.g. Supabase) does not pause from inactivity
-    const keepAliveTimer = setInterval(checkDatabase, KEEP_ALIVE_INTERVAL_MS);
-    keepAliveTimer.unref();
-  })
-  .catch((err) => {
-    console.error('Failed to initialize PostgreSQL database:', err.message);
-    process.exit(1);
+const KEEP_ALIVE_INTERVAL_MS = parseKeepAliveIntervalMs(process.env.DB_KEEPALIVE_INTERVAL_MS);
+let keepAliveTimer = null;
+let initRetryTimer = null;
+let shuttingDown = false;
+
+function scheduleInitRetry(attempt = 1) {
+  if (shuttingDown || dbReady) return;
+  const delayMs = Math.min(60000, 2000 * Math.pow(2, Math.min(attempt - 1, 5)));
+  initRetryTimer = setTimeout(async () => {
+    if (shuttingDown || dbReady) return;
+    const ok = await ensureDatabaseReady();
+    if (!ok) {
+      scheduleInitRetry(attempt + 1);
+    }
+  }, delayMs);
+  initRetryTimer.unref();
+}
+
+const server = app.listen(PORT, () => {
+  console.log(`AB ENTERPRISE HVAC API listening on http://localhost:${PORT}`);
+  ensureDatabaseReady().then((ok) => {
+    if (!ok) scheduleInitRetry(1);
   });
+
+  if (KEEP_ALIVE_INTERVAL_MS > 0) {
+    keepAliveTimer = setInterval(async () => {
+      if (shuttingDown) return;
+      if (!dbReady) {
+        await ensureDatabaseReady();
+        return;
+      }
+      const active = await checkDatabase();
+      if (active) {
+        console.log('Database keep-alive check passed');
+      }
+    }, KEEP_ALIVE_INTERVAL_MS);
+    keepAliveTimer.unref();
+  }
+});
+
+server.on('error', (err) => {
+  console.error('HTTP server failed:', err.message);
+  process.exit(1);
+});
+
+async function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`Received ${signal}; shutting down API and PostgreSQL pool...`);
+  if (keepAliveTimer) clearInterval(keepAliveTimer);
+  if (initRetryTimer) clearTimeout(initRetryTimer);
+  server.close(async () => {
+    try {
+      await pool.end();
+    } catch (err) {
+      console.error('Error closing PostgreSQL pool:', err.message);
+    }
+    process.exit(0);
+  });
+  server.closeIdleConnections?.();
+  setTimeout(() => process.exit(0), 10000).unref();
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled promise rejection:', err?.message || err);
+});

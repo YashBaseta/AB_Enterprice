@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
+import { ComboInput } from '../components/ComboInput';
 import { EXPENSE_CATEGORIES, formatDate, formatINR } from '../utils/formatters';
 
 export function ExpensesPage() {
@@ -18,6 +19,11 @@ export function ExpensesPage() {
     vendor: '',
     jobId: ''
   });
+
+  const categoryOptions = useMemo(
+    () => [...new Set([...EXPENSE_CATEGORIES, ...expenses.map((e) => e.category).filter(Boolean)])],
+    [expenses]
+  );
 
   const filteredExpenses = useMemo(() => {
     return expenses.filter((e) => catFilter === 'All' || e.category === catFilter);
@@ -92,7 +98,7 @@ export function ExpensesPage() {
           <div className="toolbar">
             <select className="select" value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
               <option value="All">Category: All</option>
-              {EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              {categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
           <div className="table-wrap">
@@ -120,6 +126,13 @@ export function ExpensesPage() {
                     <td className="text-right mono" style={{ fontWeight: 600 }}>{formatINR(e.amount)}</td>
                   </tr>
                 ))}
+                {filteredExpenses.length === 0 && (
+                  <tr>
+                    <td colSpan={7} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                      No expense entries matching current filter.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -162,6 +175,13 @@ export function ExpensesPage() {
                   </tr>
                 );
               })}
+              {jobs.length === 0 && (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No project jobs available for P&amp;L analysis.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -189,6 +209,13 @@ export function ExpensesPage() {
                   <td className="text-right mono" style={{ color: 'var(--emerald)', fontWeight: 700 }}>{formatINR(c.profit)}</td>
                 </tr>
               ))}
+              {customerProfitability.length === 0 && (
+                <tr>
+                  <td colSpan={5} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No customer profitability records yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -214,7 +241,10 @@ export function ExpensesPage() {
               if (saving) return;
               setSaving(true);
               try {
-                const saved = await addExpense(form);
+                const saved = await addExpense({
+                  ...form,
+                  category: String(form.category || '').trim() || EXPENSE_CATEGORIES[0]
+                });
                 if (saved) {
                   setShowModal(false);
                   setForm({ ...form, description: '', amount: 0, vendor: '', jobId: '' });
@@ -227,9 +257,14 @@ export function ExpensesPage() {
           >
             <div className="form-group">
               <label className="form-label">Category *</label>
-              <select className="select" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                {EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
+              <ComboInput
+                required
+                value={form.category}
+                onChange={(val) => setForm({ ...form, category: val })}
+                options={categoryOptions}
+                placeholder="Select or enter category..."
+                ariaLabel="Toggle Category options"
+              />
             </div>
             <div className="form-group">
               <label className="form-label">Amount (₹) *</label>

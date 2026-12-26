@@ -5,7 +5,6 @@ export const MODULE_DEFINITIONS = [
   { id: 'jobs', label: 'Projects & Service Jobs', section: 'Sales & Projects' },
   { id: 'production', label: 'Site Work & Service Log', section: 'Site Operations' },
   { id: 'machines', label: 'AMC & Service Contracts', section: 'Site Operations' },
-  { id: 'quality', label: 'Testing & Commissioning', section: 'Site Operations' },
   { id: 'dispatch', label: 'Material Dispatch & DC', section: 'Site Operations' },
   { id: 'materials', label: 'HVAC Materials & Units', section: 'Inventory & Store' },
   { id: 'tooling', label: 'HVAC Tools & Refrigerant', section: 'Inventory & Store' },
@@ -26,8 +25,8 @@ export const INITIAL_ROLES = [
   {
     id: 'role-supervisor',
     name: 'Project & Site Engineer',
-    description: 'Project planning, technician site logs, AMC schedules, commissioning & dispatch',
-    permissions: ['dashboard', 'customers', 'quotations', 'jobs', 'production', 'machines', 'quality', 'dispatch', 'materials', 'tooling', 'reports']
+    description: 'Project planning, technician site logs, AMC schedules & dispatch',
+    permissions: ['dashboard', 'customers', 'quotations', 'jobs', 'production', 'machines', 'dispatch', 'materials', 'tooling', 'reports']
   },
   {
     id: 'role-store',
@@ -44,8 +43,8 @@ export const INITIAL_ROLES = [
   {
     id: 'role-operator',
     name: 'HVAC Technician',
-    description: 'Daily site installation/service logs, AMC PM visits & commissioning readings',
-    permissions: ['jobs', 'production', 'machines', 'quality']
+    description: 'Daily site installation/service logs & AMC PM visits',
+    permissions: ['jobs', 'production', 'machines']
   }
 ];
 
@@ -94,8 +93,6 @@ export const INITIAL_EXPENSES = [];
 export const INITIAL_MONTHLY_HISTORY = [];
 
 export const INITIAL_PURCHASE_ORDERS = [];
-
-export const INITIAL_INSPECTIONS = [];
 
 export const INITIAL_DISPATCHES = [];
 

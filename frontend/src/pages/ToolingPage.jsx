@@ -120,6 +120,13 @@ export function ToolingPage() {
                   </tr>
                 );
               })}
+              {tooling.length === 0 && (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No tools, refrigerants, or consumables added yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -156,6 +163,13 @@ export function ToolingPage() {
                   </tr>
                 );
               })}
+              {toolingLogs.length === 0 && (
+                <tr>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No tool or refrigerant issue/purchase transactions recorded yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -181,6 +195,13 @@ export function ToolingPage() {
                   <td className="text-right mono" style={{ fontWeight: 700 }}>{formatINR(r.cost)}</td>
                 </tr>
               ))}
+              {jobToolingSummary.length === 0 && (
+                <tr>
+                  <td colSpan={4} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No job-linked tooling issues recorded yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -240,7 +261,7 @@ export function ToolingPage() {
             </div>
             <div className="form-group">
               <label className="form-label">Opening Qty</label>
-              <input type="number" className="input" value={itemForm.stockQty} onChange={(e) => setItemForm({ ...itemForm, stockQty: e.target.value })} />
+              <input type="number" min="0" className="input" value={itemForm.stockQty} onChange={(e) => setItemForm({ ...itemForm, stockQty: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">UOM</label>
@@ -248,11 +269,11 @@ export function ToolingPage() {
             </div>
             <div className="form-group">
               <label className="form-label">Unit Cost (₹)</label>
-              <input type="number" className="input" value={itemForm.unitCost} onChange={(e) => setItemForm({ ...itemForm, unitCost: e.target.value })} />
+              <input type="number" min="0" className="input" value={itemForm.unitCost} onChange={(e) => setItemForm({ ...itemForm, unitCost: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Min Stock</label>
-              <input type="number" className="input" value={itemForm.minStock} onChange={(e) => setItemForm({ ...itemForm, minStock: e.target.value })} />
+              <input type="number" min="0" className="input" value={itemForm.minStock} onChange={(e) => setItemForm({ ...itemForm, minStock: e.target.value })} />
             </div>
           </form>
         </Modal>
@@ -281,8 +302,8 @@ export function ToolingPage() {
                 const ok = await recordToolingTransaction({
                   ...txForm,
                   toolingId: txForm.toolingId || tooling[0]?.id || '',
-                  jobId: txForm.jobId || jobs[0]?.id || '',
-                  machineId: txForm.machineId || ''
+                  jobId: txForm.type === 'Issue to Job' ? (txForm.jobId || jobs[0]?.id || '') : '',
+                  machineId: txForm.type === 'Issue to Job' ? (txForm.machineId || '') : ''
                 });
                 if (ok) setShowTx(false);
               } finally {

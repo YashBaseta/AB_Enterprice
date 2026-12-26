@@ -449,8 +449,8 @@ export function detectBoqMapping(grid) {
     return idx >= 0 ? idx : fallback;
   };
 
-  const descCol = findCol(/desc|particular|item|scope|material|work/, headers.length > 1 ? 1 : 0);
-  const sizeCol = findCol(/size|capacity|tr\b|spec|model/, -1);
+  const descCol = findCol(/desc|particular|item|scope|material|work|product|goods|equipment/, headers.length > 1 ? 1 : 0);
+  const sizeCol = findCol(/size|capacity|tr\b|spec|model|hsn|sac/, -1);
   const qtyCol = findCol(/qty|quant|approx/, -1);
   const unitCol = findCol(/\bunit\b|\buom\b/, -1);
   const supplyRateCol = findCol(/supply\s*rate|\brate\b|\bprice\b|unit\s*price/, -1);

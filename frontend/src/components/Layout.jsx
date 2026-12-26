@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { MODULE_DEFINITIONS } from '../data/seedData';
 import { Icon } from './Icons';
@@ -6,12 +6,11 @@ import { BrandLogo } from './BrandLogo';
 
 export function Layout({ children }) {
   const {
-    theme,
-    toggleTheme,
     activePage,
     setActivePage,
     currentUser,
     currentRole,
+    isAuthenticated,
     logout,
     canAccess,
     computed,
@@ -31,6 +30,32 @@ export function Layout({ children }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [showNotifs, setShowNotifs] = useState(false);
+  const searchBoxRef = useRef(null);
+  const notifBoxRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
+        setSearchTerm('');
+      }
+      if (notifBoxRef.current && !notifBoxRef.current.contains(e.target)) {
+        setShowNotifs(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') {
+        setSearchTerm('');
+        setShowNotifs(false);
+        setMobileOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, []);
 
   const visibleModules = useMemo(
     () => MODULE_DEFINITIONS.filter((m) => canAccess(m.id)),
@@ -54,42 +79,52 @@ export function Layout({ children }) {
     const q = searchTerm.trim().toLowerCase();
     if (!q) return [];
     const results = [];
-    customers.forEach((c) => {
-      if (
-        c.companyName.toLowerCase().includes(q) ||
-        c.customerCode.toLowerCase().includes(q) ||
-        c.gstNumber.toLowerCase().includes(q)
-      ) {
-        results.push({ type: 'Customer', label: c.companyName, sub: c.customerCode, page: 'customers' });
-      }
-    });
-    jobs.forEach((j) => {
-      if (
-        j.jobNumber.toLowerCase().includes(q) ||
-        j.partName.toLowerCase().includes(q) ||
-        j.drawingNumber.toLowerCase().includes(q) ||
-        (j.siteLocation || '').toLowerCase().includes(q)
-      ) {
-        results.push({ type: 'Project', label: `${j.jobNumber} · ${j.partName}`, sub: j.status, page: 'jobs' });
-      }
-    });
-    computed.invoiceDetails.forEach((inv) => {
-      if (inv.invoiceNumber.toLowerCase().includes(q) || inv.id.toLowerCase().includes(q)) {
-        results.push({ type: inv.docType === 'Proforma' ? 'Proforma' : 'Invoice', label: `${inv.docType} #${inv.invoiceNumber}`, sub: inv.status, page: 'billing' });
-      }
-    });
-    amcContracts.forEach((c) => {
-      if (c.siteName.toLowerCase().includes(q) || c.contractNumber.toLowerCase().includes(q)) {
-        results.push({ type: 'AMC', label: `${c.contractNumber} · ${c.siteName}`, sub: c.status, page: 'machines' });
-      }
-    });
-    materials.forEach((m) => {
-      if (m.name.toLowerCase().includes(q) || m.grade.toLowerCase().includes(q) || m.size.toLowerCase().includes(q)) {
-        results.push({ type: 'HVAC Stock', label: `${m.name} (${m.size})`, sub: `${m.stockQty} ${m.uom}`, page: 'materials' });
-      }
-    });
+    if (canAccess('customers')) {
+      customers.forEach((c) => {
+        if (
+          c.companyName.toLowerCase().includes(q) ||
+          c.customerCode.toLowerCase().includes(q) ||
+          c.gstNumber.toLowerCase().includes(q)
+        ) {
+          results.push({ type: 'Customer', label: c.companyName, sub: c.customerCode, page: 'customers' });
+        }
+      });
+    }
+    if (canAccess('jobs')) {
+      jobs.forEach((j) => {
+        if (
+          j.jobNumber.toLowerCase().includes(q) ||
+          j.partName.toLowerCase().includes(q) ||
+          j.drawingNumber.toLowerCase().includes(q) ||
+          (j.siteLocation || '').toLowerCase().includes(q)
+        ) {
+          results.push({ type: 'Project', label: `${j.jobNumber} · ${j.partName}`, sub: j.status, page: 'jobs' });
+        }
+      });
+    }
+    if (canAccess('billing')) {
+      computed.invoiceDetails.forEach((inv) => {
+        if (inv.invoiceNumber.toLowerCase().includes(q) || inv.id.toLowerCase().includes(q)) {
+          results.push({ type: inv.docType === 'Proforma' ? 'Proforma' : 'Invoice', label: `${inv.docType} #${inv.invoiceNumber}`, sub: inv.status, page: 'billing' });
+        }
+      });
+    }
+    if (canAccess('machines')) {
+      amcContracts.forEach((c) => {
+        if (c.siteName.toLowerCase().includes(q) || c.contractNumber.toLowerCase().includes(q)) {
+          results.push({ type: 'AMC', label: `${c.contractNumber} · ${c.siteName}`, sub: c.status, page: 'machines' });
+        }
+      });
+    }
+    if (canAccess('materials')) {
+      materials.forEach((m) => {
+        if (m.name.toLowerCase().includes(q) || m.grade.toLowerCase().includes(q) || m.size.toLowerCase().includes(q)) {
+          results.push({ type: 'HVAC Stock', label: `${m.name} (${m.size})`, sub: `${m.stockQty} ${m.uom}`, page: 'materials' });
+        }
+      });
+    }
     return results.slice(0, 10);
-  }, [searchTerm, customers, jobs, computed.invoiceDetails, amcContracts, materials]);
+  }, [searchTerm, customers, jobs, computed.invoiceDetails, amcContracts, materials, currentRole, isAuthenticated]);
 
   const getBadge = (id) => {
     if (id === 'jobs' && computed.delayedJobs > 0) {
@@ -123,8 +158,16 @@ export function Layout({ children }) {
       />
 
       <aside className={`sidebar no-print ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
-        <div className="sidebar-brand">
+        <div className="sidebar-brand" style={{ justifyContent: 'space-between' }}>
           <BrandLogo variant="sidebar" collapsed={collapsed} />
+          <button
+            type="button"
+            className="icon-btn mobile-only"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close menu"
+          >
+            <Icon name="x" size={16} />
+          </button>
         </div>
 
         <nav className="sidebar-nav">
@@ -193,37 +236,44 @@ export function Layout({ children }) {
               <Icon name="menu" size={18} />
             </button>
 
-            <div className="search-box">
+            <div className="search-box" ref={searchBoxRef}>
               <span className="search-box-icon">
                 <Icon name="search" size={15} />
               </span>
               <input
                 type="text"
-                placeholder="Search projects, sites, customers, GST, AMC, AC units..."
+                aria-label="Global search"
+                placeholder="Search projects, customers, GST, AMC..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
-              {globalResults.length > 0 && (
+              {searchTerm.trim().length > 0 && (
                 <div className="search-dropdown">
-                  {globalResults.map((res, i) => (
-                    <button
-                      key={`${res.type}-${i}`}
-                      type="button"
-                      className="search-result-item"
-                      onClick={() => {
-                        if (canAccess(res.page)) {
-                          setActivePage(res.page);
-                        }
-                        setSearchTerm('');
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 13 }}>{res.label}</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{res.sub}</div>
-                      </div>
-                      <span className="badge badge-neutral">{res.type}</span>
-                    </button>
-                  ))}
+                  {globalResults.length === 0 ? (
+                    <div style={{ padding: '12px 14px', fontSize: 12.5, color: 'var(--text-muted)', textAlign: 'center' }}>
+                      No matching records found.
+                    </div>
+                  ) : (
+                    globalResults.map((res, i) => (
+                      <button
+                        key={`${res.type}-${i}`}
+                        type="button"
+                        className="search-result-item"
+                        onClick={() => {
+                          if (canAccess(res.page)) {
+                            setActivePage(res.page);
+                          }
+                          setSearchTerm('');
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 13 }}>{res.label}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{res.sub}</div>
+                        </div>
+                        <span className="badge badge-neutral">{res.type}</span>
+                      </button>
+                    ))
+                  )}
                 </div>
               )}
             </div>
@@ -259,16 +309,8 @@ export function Layout({ children }) {
               <Icon name="refresh" size={16} />
             </button>
 
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={toggleTheme}
-              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            >
-              <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
-            </button>
 
-            <div style={{ position: 'relative' }}>
+            <div style={{ position: 'relative' }} ref={notifBoxRef}>
               <button
                 type="button"
                 className="icon-btn"
@@ -356,8 +398,17 @@ export function Layout({ children }) {
               </button>
             </div>
           )}
-          {children}
+          <div key={activePage} className="page-stage">
+            {children}
+          </div>
         </main>
+
+        <footer className="app-footer no-print">
+          <span>
+            <strong>AB ENTERPRISE</strong> · The Complete Air Conditioning &amp; HVAC ERP · Nava Naroda, Ahmedabad
+          </span>
+          <span className="mono">GSTIN: 24CBCPB8424N1ZN</span>
+        </footer>
       </div>
 
       <div className="toast-stack no-print">
@@ -366,8 +417,8 @@ export function Layout({ children }) {
             <span>{t.message}</span>
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ padding: 2 }}
+              className="btn btn-ghost btn-sm toast-close-btn"
+              aria-label="Dismiss notification"
               onClick={() => dismissToast(t.id)}
             >
               <Icon name="x" size={14} />

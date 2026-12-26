@@ -2,13 +2,50 @@ require('dotenv').config();
 const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
-const { pool, initDatabase, checkDatabase, hashPassword, verifyPassword } = require('./db');
+const { pool, initDatabase, checkDatabase, hashPassword, verifyPassword, createAuthToken, verifyAuthToken } = require('./db');
+const { createGstService } = require('./services/gst/gstService');
+const { createGstRouter } = require('./routes/gstRoutes');
+const { parsePdfDispatchItems } = require('./services/dispatchFileParser');
 
 const app = express();
+app.disable('x-powered-by');
 const PORT = process.env.PORT || 5000;
+const gstService = createGstService({ pool });
 
-app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
-app.use(express.json({ limit: '5mb' }));
+const configuredOrigins = String(process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+  next();
+});
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || configuredOrigins.length === 0 || configuredOrigins.includes('*') || configuredOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error('Origin not allowed by CORS policy.'));
+    },
+    allowedHeaders: ['Content-Type', 'Authorization']
+  })
+);
+app.use(express.json({ limit: '10mb' }));
+app.use((err, _req, res, next) => {
+  if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+    return res.status(400).json({ error: 'Invalid JSON request payload.' });
+  }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request payload exceeds maximum 5MB limit.' });
+  }
+  return next(err);
+});
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
@@ -38,6 +75,38 @@ function requireId(v, label) {
     throw Object.assign(new Error(`${label} is required.`), { statusCode: 400 });
   }
   return s;
+}
+
+function validatePhone10(v, label = 'Phone number') {
+  const s = String(v ?? '').trim();
+  if (!s) return '';
+  if (!/^\d{10}$/.test(s)) {
+    throw Object.assign(new Error(`${label} must be exactly 10 digits.`), { statusCode: 400 });
+  }
+  return s;
+}
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+function validateEmail(v, required = false, label = 'Email address') {
+  const s = String(v ?? '').trim();
+  if (!s) {
+    if (required) {
+      throw Object.assign(new Error(`${label} is required.`), { statusCode: 400 });
+    }
+    return '';
+  }
+  if (!EMAIL_REGEX.test(s)) {
+    throw Object.assign(new Error(`Invalid ${label.toLowerCase()}.`), { statusCode: 400 });
+  }
+  return s;
+}
+
+function requirePositiveNum(v, label = 'Amount') {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw Object.assign(new Error(`${label} must be greater than zero.`), { statusCode: 400 });
+  }
+  return n;
 }
 
 async function nextCode(client, prefix, table, column, matchPrefix = true) {
@@ -87,10 +156,20 @@ const mapCustomer = (r) => ({
   email: r.email,
   address: r.address,
   gstNumber: r.gst_number,
+  gstin: r.gst_number,
   state: r.state,
   status: r.status,
   notes: r.notes,
-  createdAt: r.created_at
+  createdAt: r.created_at,
+  legalName: r.legal_name || '',
+  tradeName: r.trade_name || '',
+  registrationStatus: r.registration_status || '',
+  registrationType: r.registration_type || '',
+  registrationDate: r.registration_date || '',
+  businessAddress: r.business_address || r.address || '',
+  stateCode: r.state_code || '',
+  lastGstVerifiedAt: r.last_gst_verified_at || '',
+  gstDetails: r.gst_details || {}
 });
 
 const mapSupplier = (r) => ({
@@ -100,9 +179,19 @@ const mapSupplier = (r) => ({
   phone: r.phone,
   email: r.email,
   gstNumber: r.gst_number,
+  gstin: r.gst_number,
   address: r.address,
   materialsSupplied: r.materials_supplied,
-  outstandingBalance: Number(r.outstanding_balance || 0)
+  outstandingBalance: Number(r.outstanding_balance || 0),
+  legalName: r.legal_name || '',
+  tradeName: r.trade_name || '',
+  registrationStatus: r.registration_status || '',
+  registrationType: r.registration_type || '',
+  registrationDate: r.registration_date || '',
+  businessAddress: r.business_address || r.address || '',
+  stateCode: r.state_code || '',
+  lastGstVerifiedAt: r.last_gst_verified_at || '',
+  gstDetails: r.gst_details || {}
 });
 
 const mapAmc = (r) => ({
@@ -193,10 +282,10 @@ const mapQuotation = (r) => ({
   partName: r.part_name,
   drawingNumber: r.drawing_number,
   materialGrade: r.material_grade,
-  quantity: Number(r.quantity || 1),
-  rate: Number(r.rate || 0),
-  discountPercent: Number(r.discount_percent || 0),
-  gstRate: Number(r.gst_rate || 18),
+  quantity: toNum(r.quantity, 1),
+  rate: toNum(r.rate, 0),
+  discountPercent: toNum(r.discount_percent, 0),
+  gstRate: toNum(r.gst_rate, 18),
   validUntil: r.valid_until,
   status: r.status,
   convertedJobId: r.converted_job_id,
@@ -238,7 +327,8 @@ const mapJob = (r) => ({
 const mapSiteLog = (r) => ({
   id: r.id,
   date: r.date,
-  jobId: r.job_id,
+  jobId: r.job_id || r.job_reference || '',
+  jobReference: r.job_reference || '',
   machineId: r.machine_id,
   operatorName: r.operator_name,
   shift: r.shift,
@@ -262,11 +352,11 @@ const mapInvoice = (r) => ({
   referenceNo: r.reference_no,
   placeOfSupply: r.place_of_supply,
   description: r.description,
-  quantity: Number(r.quantity || 1),
-  rate: Number(r.rate || 0),
-  gstRate: Number(r.gst_rate || 18),
+  quantity: toNum(r.quantity, 1),
+  rate: toNum(r.rate, 0),
+  gstRate: toNum(r.gst_rate, 18),
   applyRoundOff: Boolean(r.apply_round_off),
-  paidAmount: Number(r.paid_amount || 0),
+  paidAmount: toNum(r.paid_amount, 0),
   status: r.status,
   items: r.items || []
 });
@@ -297,26 +387,58 @@ const mapPo = (r) => ({
   poNumber: r.po_number,
   date: r.date,
   supplierId: r.supplier_id,
+  supplierName: r.supplier_name || '',
   materialId: r.material_id,
   itemName: r.item_name,
   quantity: Number(r.quantity || 1),
   unitPrice: Number(r.unit_price || 0),
+  items: Array.isArray(r.items) ? r.items : [],
   status: r.status
 });
 
-const mapInspection = (r) => ({
+const mapSupplierInvoice = (r) => ({
   id: r.id,
-  jobId: r.job_id,
-  drawingRevision: r.drawing_revision,
+  invoiceNumber: r.invoice_number,
+  supplierBillNo: r.supplier_bill_no || '',
   date: r.date,
-  inspector: r.inspector,
-  inspectedQty: Number(r.inspected_qty || 0),
-  acceptedQty: Number(r.accepted_qty || 0),
-  rejectedQty: Number(r.rejected_qty || 0),
-  reworkQty: Number(r.rework_qty || 0),
-  status: r.status,
-  parameters: r.parameters || [],
-  notes: r.notes
+  dueDate: r.due_date || '',
+  poId: r.po_id || r.po_reference || '',
+  poReference: r.po_reference || '',
+  supplierId: r.supplier_id || '',
+  supplierName: r.supplier_name || '',
+  placeOfSupply: r.place_of_supply || 'Gujarat',
+  gstRate: toNum(r.gst_rate, 18),
+  applyRoundOff: Boolean(r.apply_round_off),
+  paidAmount: toNum(r.paid_amount, 0),
+  status: r.status || 'Unpaid',
+  notes: r.notes || '',
+  items: Array.isArray(r.items) ? r.items : []
+});
+
+const mapServiceInvoice = (r) => ({
+  id: r.id,
+  invoiceNumber: r.invoice_number,
+  date: r.date,
+  amcId: r.amc_id || '',
+  customerId: r.customer_id || '',
+  customerName: r.customer_name || '',
+  location: r.location || '',
+  address: r.address || '',
+  gstin: r.gstin || '',
+  kindAttn: r.kind_attn || '',
+  subject: r.subject || '',
+  introText: r.intro_text || '',
+  contractCovers: r.contract_covers || '',
+  routineCovers: r.routine_covers || '',
+  exclusions: r.exclusions || '',
+  periodFrom: r.period_from || '',
+  periodTo: r.period_to || '',
+  closingNote: r.closing_note || '',
+  signatoryName: r.signatory_name || 'Akshay Barot',
+  signatoryMobile: r.signatory_mobile || '7383172631',
+  gstRate: toNum(r.gst_rate, 0),
+  status: r.status || 'Sent',
+  items: Array.isArray(r.items) ? r.items : []
 });
 
 const mapDispatch = (r) => ({
@@ -324,16 +446,19 @@ const mapDispatch = (r) => ({
   dispatchNumber: r.dispatch_number,
   challanNumber: r.challan_number,
   date: r.date,
-  jobId: r.job_id,
+  jobId: r.job_id || r.job_reference || '',
+  jobReference: r.job_reference || '',
   customerId: r.customer_id,
+  customerName: r.customer_name || '',
   dispatchQty: Number(r.dispatch_qty || 0),
   transporter: r.transporter,
   vehicleNumber: r.vehicle_number,
   ewayBillNumber: r.eway_bill_number,
-  notes: r.notes
+  notes: r.notes,
+  items: Array.isArray(r.items) ? r.items : []
 });
 
-async function fetchBootstrapData(client = pool) {
+async function fetchBootstrapData(auth = null, client = pool) {
   const { rows } = await client.query(`
     SELECT
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT id, name, description, permissions FROM roles ORDER BY id) t) AS roles,
@@ -342,6 +467,7 @@ async function fetchBootstrapData(client = pool) {
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM suppliers ORDER BY id) t) AS suppliers,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM amc_contracts ORDER BY id DESC) t) AS amc_contracts,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM service_logs ORDER BY date DESC, id DESC) t) AS service_logs,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM service_invoices ORDER BY date DESC, id DESC) t) AS service_invoices,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM materials ORDER BY id) t) AS materials,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM stock_transactions ORDER BY date DESC, id DESC) t) AS stock_transactions,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM tooling ORDER BY id) t) AS tooling,
@@ -353,32 +479,86 @@ async function fetchBootstrapData(client = pool) {
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM payments ORDER BY date DESC, id DESC) t) AS payments,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM expenses ORDER BY date DESC, id DESC) t) AS expenses,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM purchase_orders ORDER BY date DESC, id DESC) t) AS purchase_orders,
-      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM inspections ORDER BY date DESC, id DESC) t) AS inspections,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM supplier_invoices ORDER BY date DESC, id DESC) t) AS supplier_invoices,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM dispatches ORDER BY date DESC, id DESC) t) AS dispatches,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM audit_logs ORDER BY timestamp DESC, id DESC LIMIT 200) t) AS audit_logs
   `);
   const d = rows[0] || {};
+  const isOwner = !auth || auth.roleId === 'role-owner';
+  const perms = new Set(auth?.permissions || []);
+  const hasAny = (...mods) => isOwner || mods.some((m) => perms.has(m));
+
+  const usersList = (d.users || []).map((u) => {
+    const mapped = mapUser(u);
+    if (isOwner || (auth && auth.user?.id === mapped.id)) return mapped;
+    return {
+      id: mapped.id,
+      username: mapped.username,
+      name: mapped.name,
+      roleId: mapped.roleId,
+      shift: mapped.shift,
+      status: mapped.status
+    };
+  });
+
   return {
     roles: d.roles || [],
-    users: (d.users || []).map(mapUser),
-    customers: (d.customers || []).map(mapCustomer),
-    suppliers: (d.suppliers || []).map(mapSupplier),
-    amcContracts: (d.amc_contracts || []).map(mapAmc),
-    serviceLogs: (d.service_logs || []).map(mapServiceLog),
-    materials: (d.materials || []).map(mapMaterial),
-    stockTransactions: (d.stock_transactions || []).map(mapStockTx),
-    tooling: (d.tooling || []).map(mapTooling),
-    toolingLogs: (d.tooling_logs || []).map(mapToolingLog),
-    quotations: (d.quotations || []).map(mapQuotation),
-    jobs: (d.jobs || []).map(mapJob),
-    productionEntries: (d.site_logs || []).map(mapSiteLog),
-    invoices: (d.invoices || []).map(mapInvoice),
-    payments: (d.payments || []).map(mapPayment),
-    expenses: (d.expenses || []).map(mapExpense),
-    purchaseOrders: (d.purchase_orders || []).map(mapPo),
-    inspections: (d.inspections || []).map(mapInspection),
-    dispatches: (d.dispatches || []).map(mapDispatch),
-    auditLogs: d.audit_logs || []
+    users: usersList,
+    customers: hasAny('dashboard', 'customers', 'quotations', 'jobs', 'machines', 'dispatch', 'billing', 'expenses', 'reports')
+      ? (d.customers || []).map(mapCustomer)
+      : [],
+    suppliers: hasAny('dashboard', 'suppliers', 'materials', 'reports')
+      ? (d.suppliers || []).map(mapSupplier)
+      : [],
+    amcContracts: hasAny('dashboard', 'machines', 'jobs', 'production', 'tooling', 'reports')
+      ? (d.amc_contracts || []).map(mapAmc)
+      : [],
+    serviceLogs: hasAny('dashboard', 'machines', 'reports')
+      ? (d.service_logs || []).map(mapServiceLog)
+      : [],
+    serviceInvoices: hasAny('dashboard', 'machines', 'billing', 'reports')
+      ? (d.service_invoices || []).map(mapServiceInvoice)
+      : [],
+    materials: hasAny('dashboard', 'materials', 'suppliers', 'reports')
+      ? (d.materials || []).map(mapMaterial)
+      : [],
+    stockTransactions: hasAny('dashboard', 'materials', 'expenses', 'reports')
+      ? (d.stock_transactions || []).map(mapStockTx)
+      : [],
+    tooling: hasAny('dashboard', 'tooling', 'reports')
+      ? (d.tooling || []).map(mapTooling)
+      : [],
+    toolingLogs: hasAny('dashboard', 'tooling', 'expenses', 'reports')
+      ? (d.tooling_logs || []).map(mapToolingLog)
+      : [],
+    quotations: hasAny('dashboard', 'quotations', 'reports')
+      ? (d.quotations || []).map(mapQuotation)
+      : [],
+    jobs: hasAny('dashboard', 'jobs', 'customers', 'production', 'dispatch', 'billing', 'tooling', 'materials', 'expenses', 'reports')
+      ? (d.jobs || []).map(mapJob)
+      : [],
+    productionEntries: hasAny('dashboard', 'production', 'jobs', 'reports')
+      ? (d.site_logs || []).map(mapSiteLog)
+      : [],
+    invoices: hasAny('dashboard', 'billing', 'customers', 'expenses', 'reports')
+      ? (d.invoices || []).map(mapInvoice)
+      : [],
+    payments: hasAny('dashboard', 'billing', 'customers', 'reports')
+      ? (d.payments || []).map(mapPayment)
+      : [],
+    expenses: hasAny('dashboard', 'expenses', 'reports')
+      ? (d.expenses || []).map(mapExpense)
+      : [],
+    purchaseOrders: hasAny('suppliers', 'reports')
+      ? (d.purchase_orders || []).map(mapPo)
+      : [],
+    supplierInvoices: hasAny('suppliers', 'expenses', 'reports')
+      ? (d.supplier_invoices || []).map(mapSupplierInvoice)
+      : [],
+    dispatches: hasAny('dispatch', 'jobs', 'reports')
+      ? (d.dispatches || []).map(mapDispatch)
+      : [],
+    auditLogs: hasAny('dashboard', 'users') ? (d.audit_logs || []) : []
   };
 }
 
@@ -387,6 +567,9 @@ function withTx(handler) {
     const client = await pool.connect();
     let begun = false;
     try {
+      if (req.verifiedActor && req.body && typeof req.body === 'object') {
+        req.body.actor = req.verifiedActor;
+      }
       await client.query('BEGIN');
       begun = true;
       const result = await handler(req, client);
@@ -481,9 +664,74 @@ app.use('/api', async (req, res, next) => {
   return next();
 });
 
-app.get('/api/bootstrap', async (_req, res) => {
+const PUBLIC_API_PATHS = new Set(['/health', '/auth/login', '/auth/logout']);
+
+async function requireAuth(req, res, next) {
+  if (PUBLIC_API_PATHS.has(req.path)) return next();
+  const authHeader = String(req.headers.authorization || '');
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const verified = verifyAuthToken(token);
+  if (!verified) {
+    return res.status(401).json({ error: 'Authentication required. Please sign in.' });
+  }
   try {
-    const data = await fetchBootstrapData();
+    const { rows } = await pool.query(
+      `SELECT u.id, u.username, u.name, u.email, u.role_id, u.phone, u.shift, u.status,
+              r.name AS role_name, r.permissions AS role_permissions
+       FROM users u
+       LEFT JOIN roles r ON r.id = u.role_id
+       WHERE u.id = $1 LIMIT 1`,
+      [verified.uid]
+    );
+    const user = rows[0];
+    if (!user) {
+      return res.status(401).json({ error: 'Session user no longer exists. Please sign in again.' });
+    }
+    if (user.status !== 'Active') {
+      return res.status(403).json({ error: 'This user account is inactive. Contact Owner / Admin.' });
+    }
+    const permissions = Array.isArray(user.role_permissions) ? user.role_permissions : [];
+    req.auth = {
+      user: mapUser(user),
+      roleId: user.role_id,
+      roleName: user.role_name || 'Staff',
+      permissions
+    };
+    req.verifiedActor = {
+      id: user.id,
+      user: user.name,
+      role: user.role_name || 'Staff'
+    };
+    return next();
+  } catch (err) {
+    console.error('Auth verification error:', err);
+    return res.status(500).json({ error: 'Authentication verification failed.' });
+  }
+}
+
+function requireOwner(req, res, next) {
+  if (!req.auth || req.auth.roleId !== 'role-owner') {
+    return res.status(403).json({ error: 'Owner / Admin access is required for this action.' });
+  }
+  return next();
+}
+
+function requireAnyModule(modules = []) {
+  return (req, res, next) => {
+    if (!req.auth) return res.status(401).json({ error: 'Authentication required.' });
+    if (req.auth.roleId === 'role-owner') return next();
+    const perms = new Set(req.auth.permissions || []);
+    if (modules.some((m) => perms.has(m))) return next();
+    return res.status(403).json({ error: 'You do not have permission to access this module.' });
+  };
+}
+
+app.use('/api', requireAuth);
+app.use('/api/gst', requireAnyModule(['customers', 'suppliers']), createGstRouter(gstService));
+
+app.get('/api/bootstrap', async (req, res) => {
+  try {
+    const data = await fetchBootstrapData(req.auth);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -514,17 +762,26 @@ app.post('/api/auth/login', withTx(async (req, client) => {
     user: user.name,
     role: roleName
   });
-  return { user: mapUser(user) };
+  return { user: mapUser(user), token: createAuthToken(user) };
 }));
 
 app.post('/api/auth/logout', withTx(async (req, client) => {
-  const actor = req.body?.actor || {};
+  const authHeader = String(req.headers.authorization || '');
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const verified = verifyAuthToken(token);
+  let actor = req.body?.actor || {};
+  if (verified?.uid) {
+    const uRes = await client.query('SELECT u.name, r.name AS role_name FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = $1', [verified.uid]);
+    if (uRes.rows[0]) {
+      actor = { user: uRes.rows[0].name, role: uRes.rows[0].role_name || 'Staff' };
+    }
+  }
   await writeAudit(client, 'Authentication', 'User Logout', `Signed out ${actor.user || 'user'}`, actor);
   return { ok: true };
 }));
 
 // Users & Roles
-app.post('/api/users', withTx(async (req, client) => {
+app.post('/api/users', requireOwner, withTx(async (req, client) => {
   const {
     username,
     password,
@@ -537,11 +794,17 @@ app.post('/api/users', withTx(async (req, client) => {
   } = req.body;
   const cleanUsername = String(username || '').trim();
   const cleanName = String(name || '').trim();
-  const cleanEmail = String(email || '').trim();
+  const cleanEmail = validateEmail(email, true, 'Email');
   const cleanPassword = String(password || '');
+  const cleanPhone = validatePhone10(phone, 'Phone number');
 
   if (!cleanUsername || !cleanName || !cleanEmail) {
     throw Object.assign(new Error('User ID, name, and email are required.'), { statusCode: 400 });
+  }
+  const cleanRoleId = requireId(roleId, 'Role');
+  const roleCheck = await client.query('SELECT id FROM roles WHERE id = $1', [cleanRoleId]);
+  if (!roleCheck.rows[0]) {
+    throw Object.assign(new Error('Selected role was not found.'), { statusCode: 400 });
   }
   if (cleanPassword.length < 6) {
     throw Object.assign(new Error('Password must be at least 6 characters.'), { statusCode: 400 });
@@ -559,13 +822,105 @@ app.post('/api/users', withTx(async (req, client) => {
   const { rows } = await client.query(
     `INSERT INTO users (id, username, name, email, role_id, phone, shift, status, password_hash, password_hint)
      VALUES ($1, $2, $3, $4, $5, $6, $7, 'Active', $8, '') RETURNING *`,
-    [id, cleanUsername, cleanName, cleanEmail, roleId, phone, shift, hashPassword(cleanPassword)]
+    [id, cleanUsername, cleanName, cleanEmail, cleanRoleId, cleanPhone, shift, hashPassword(cleanPassword)]
   );
   await writeAudit(client, 'Users & Roles', 'User Created', `Added staff user ${cleanName} (${cleanUsername})`, actor);
   return { item: mapUser(rows[0]) };
 }));
 
-app.patch('/api/users/:id/password', withTx(async (req, client) => {
+app.put('/api/users/:id', requireOwner, withTx(async (req, client) => {
+  const { id } = req.params;
+  const {
+    username,
+    name,
+    email,
+    roleId,
+    phone = '',
+    shift = 'General',
+    actor
+  } = req.body || {};
+  const existingRes = await client.query('SELECT * FROM users WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('User not found'), { statusCode: 404 });
+
+  const cleanUsername = String(username ?? existing.username ?? '').trim();
+  const cleanName = String(name ?? existing.name ?? '').trim();
+  const cleanEmail = validateEmail(email ?? existing.email ?? '', true, 'Email');
+  const cleanRoleId = String(roleId ?? existing.role_id ?? '').trim();
+  const cleanPhone = validatePhone10(phone, 'Phone number');
+
+  if (!cleanUsername || !cleanName || !cleanEmail) {
+    throw Object.assign(new Error('User ID, name, and email are required.'), { statusCode: 400 });
+  }
+  const roleCheck = await client.query('SELECT id FROM roles WHERE id = $1', [cleanRoleId]);
+  if (!roleCheck.rows[0]) {
+    throw Object.assign(new Error('Selected role was not found.'), { statusCode: 400 });
+  }
+
+  const dup = await client.query(
+    `SELECT id FROM users WHERE LOWER(TRIM(COALESCE(username, ''))) = LOWER($1) AND id <> $2`,
+    [cleanUsername, id]
+  );
+  if (dup.rows[0]) {
+    throw Object.assign(new Error(`User ID "${cleanUsername}" already exists.`), { statusCode: 409 });
+  }
+
+  if (existing.role_id === 'role-owner' && cleanRoleId !== 'role-owner') {
+    const ownersRes = await client.query(
+      `SELECT COUNT(*)::int AS cnt FROM users WHERE role_id = 'role-owner' AND status = 'Active' AND id <> $1`,
+      [id]
+    );
+    if (ownersRes.rows[0].cnt === 0) {
+      throw Object.assign(new Error('At least one active Owner / Admin account is required.'), { statusCode: 400 });
+    }
+  }
+
+  const { rows } = await client.query(
+    `UPDATE users SET
+      username = $1,
+      name = $2,
+      email = $3,
+      role_id = $4,
+      phone = $5,
+      shift = $6
+     WHERE id = $7 RETURNING *`,
+    [cleanUsername, cleanName, cleanEmail, cleanRoleId, cleanPhone, shift || existing.shift || 'General', id]
+  );
+  await writeAudit(client, 'Users & Roles', 'User Updated', `Updated staff user ${cleanName} (${cleanUsername})`, actor);
+  return { item: mapUser(rows[0]) };
+}));
+
+app.delete('/api/users/:id', requireOwner, withTx(async (req, client) => {
+  const { id } = req.params;
+  const existingRes = await client.query('SELECT * FROM users WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('User not found'), { statusCode: 404 });
+
+  if (id === 'USR-01' || req.auth?.user?.id === id || req.body?.actor?.id === id) {
+    throw Object.assign(new Error('Cannot delete the primary or currently signed-in user.'), { statusCode: 400 });
+  }
+  if (existing.role_id === 'role-owner') {
+    const ownersRes = await client.query(
+      `SELECT COUNT(*)::int AS cnt FROM users WHERE role_id = 'role-owner' AND status = 'Active' AND id <> $1`,
+      [id]
+    );
+    if (ownersRes.rows[0].cnt === 0) {
+      throw Object.assign(new Error('At least one active Owner / Admin account is required.'), { statusCode: 400 });
+    }
+  }
+
+  await client.query('DELETE FROM users WHERE id = $1', [id]);
+  await writeAudit(
+    client,
+    'Users & Roles',
+    'User Deleted',
+    `Deleted staff user ${existing.name} (${existing.username || id})`,
+    req.body?.actor
+  );
+  return { ok: true, id };
+}));
+
+app.patch('/api/users/:id/password', requireOwner, withTx(async (req, client) => {
   const { id } = req.params;
   const cleanPassword = String(req.body?.password || '');
   if (cleanPassword.length < 6) {
@@ -580,18 +935,36 @@ app.patch('/api/users/:id/password', withTx(async (req, client) => {
   return { item: mapUser(rows[0]) };
 }));
 
-app.patch('/api/users/:id/toggle', withTx(async (req, client) => {
+app.patch('/api/users/:id/toggle', requireOwner, withTx(async (req, client) => {
   const { id } = req.params;
+  const existingRes = await client.query('SELECT * FROM users WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('User not found'), { statusCode: 404 });
+
+  if (existing.status === 'Active') {
+    if (id === 'USR-01' || req.auth?.user?.id === id) {
+      throw Object.assign(new Error('Cannot deactivate the primary or currently signed-in account.'), { statusCode: 400 });
+    }
+    if (existing.role_id === 'role-owner') {
+      const ownersRes = await client.query(
+        `SELECT COUNT(*)::int AS cnt FROM users WHERE role_id = 'role-owner' AND status = 'Active' AND id <> $1`,
+        [id]
+      );
+      if (ownersRes.rows[0].cnt === 0) {
+        throw Object.assign(new Error('At least one active Owner / Admin account is required.'), { statusCode: 400 });
+      }
+    }
+  }
+
   const { rows } = await client.query(
     `UPDATE users SET status = CASE WHEN status = 'Active' THEN 'Inactive' ELSE 'Active' END WHERE id = $1 RETURNING *`,
     [id]
   );
-  if (!rows[0]) throw Object.assign(new Error('User not found'), { statusCode: 404 });
   await writeAudit(client, 'Users & Roles', 'Status Changed', `Toggled active status for ${id}`, req.body?.actor);
   return { item: mapUser(rows[0]) };
 }));
 
-app.patch('/api/roles/:id/permissions', withTx(async (req, client) => {
+app.patch('/api/roles/:id/permissions', requireOwner, withTx(async (req, client) => {
   const { id } = req.params;
   const { moduleId, actor } = req.body;
   const { rows } = await client.query('SELECT * FROM roles WHERE id = $1', [id]);
@@ -607,7 +980,7 @@ app.patch('/api/roles/:id/permissions', withTx(async (req, client) => {
 }));
 
 // Customers
-app.post('/api/customers', withTx(async (req, client) => {
+app.post('/api/customers', requireAnyModule(['customers', 'quotations', 'billing']), withTx(async (req, client) => {
   const p = req.body || {};
   const companyName = String(p.companyName || '').trim();
   if (!companyName) {
@@ -617,31 +990,51 @@ app.post('/api/customers', withTx(async (req, client) => {
   if (dup.rows[0]) {
     return { item: mapCustomer(dup.rows[0]), duplicate: true };
   }
+  const cleanMobile = validatePhone10(p.mobile, 'Mobile number');
+  const cleanWhatsapp = validatePhone10(p.whatsapp || cleanMobile, 'WhatsApp number');
+  const cleanEmail = validateEmail(p.email, false, 'Email');
+  const gstNumber = String(p.gstNumber || p.gstin || '').trim().toUpperCase();
   const code = await nextCode(client, 'CUST-', 'customers', 'customer_code');
   const { rows } = await client.query(
-    `INSERT INTO customers (id, customer_code, company_name, contact_person, mobile, whatsapp, email, address, gst_number, state, status, notes, created_at)
-     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, 'Active', $10, $11) RETURNING *`,
+    `INSERT INTO customers (
+      id, customer_code, company_name, contact_person, mobile, whatsapp, email, address, gst_number, state, status, notes, created_at,
+      legal_name, trade_name, registration_status, registration_type, registration_date, business_address, state_code, last_gst_verified_at, gst_details
+     )
+     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, 'Active', $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING *`,
     [
       code,
       companyName,
       p.contactPerson || '',
-      p.mobile || '',
-      p.whatsapp || p.mobile || '',
-      p.email || '',
+      cleanMobile,
+      cleanWhatsapp,
+      cleanEmail,
       p.address || '',
-      p.gstNumber || '',
-      p.state || 'Gujarat',
+      gstNumber,
+      p.state || '',
       p.notes || '',
-      todayISO()
+      todayISO(),
+      p.legalName || '',
+      p.tradeName || '',
+      p.registrationStatus || '',
+      p.registrationType || '',
+      p.registrationDate || '',
+      p.businessAddress || p.address || '',
+      p.stateCode || (gstNumber.length >= 2 ? gstNumber.slice(0, 2) : ''),
+      p.lastGstVerifiedAt || '',
+      JSON.stringify(p.gstDetails && typeof p.gstDetails === 'object' ? p.gstDetails : {})
     ]
   );
   await writeAudit(client, 'Customers', 'Customer Created', `Created ${companyName} (${code})`, p.actor);
   return { item: mapCustomer(rows[0]), duplicate: false };
 }));
 
-app.put('/api/customers/:id', withTx(async (req, client) => {
+app.put('/api/customers/:id', requireAnyModule(['customers']), withTx(async (req, client) => {
   const { id } = req.params;
   const p = req.body;
+  const cleanMobile = p.mobile !== undefined ? validatePhone10(p.mobile, 'Mobile number') : undefined;
+  const cleanWhatsapp = p.whatsapp !== undefined ? validatePhone10(p.whatsapp, 'WhatsApp number') : undefined;
+  const cleanEmail = p.email !== undefined ? validateEmail(p.email, false, 'Email') : undefined;
+  const gstVal = p.gstNumber !== undefined ? String(p.gstNumber || '').trim().toUpperCase() : p.gstin !== undefined ? String(p.gstin || '').trim().toUpperCase() : undefined;
   const { rows } = await client.query(
     `UPDATE customers SET
       company_name = COALESCE($1, company_name),
@@ -652,16 +1045,45 @@ app.put('/api/customers/:id', withTx(async (req, client) => {
       address = COALESCE($6, address),
       gst_number = COALESCE($7, gst_number),
       state = COALESCE($8, state),
-      notes = COALESCE($9, notes)
-     WHERE id = $10 RETURNING *`,
-    [p.companyName, p.contactPerson, p.mobile, p.whatsapp, p.email, p.address, p.gstNumber, p.state, p.notes, id]
+      notes = COALESCE($9, notes),
+      legal_name = COALESCE($10, legal_name),
+      trade_name = COALESCE($11, trade_name),
+      registration_status = COALESCE($12, registration_status),
+      registration_type = COALESCE($13, registration_type),
+      registration_date = COALESCE($14, registration_date),
+      business_address = COALESCE($15, business_address),
+      state_code = COALESCE($16, state_code),
+      last_gst_verified_at = COALESCE($17, last_gst_verified_at),
+      gst_details = COALESCE($18, gst_details)
+     WHERE id = $19 RETURNING *`,
+    [
+      p.companyName,
+      p.contactPerson,
+      cleanMobile,
+      cleanWhatsapp,
+      cleanEmail,
+      p.address,
+      gstVal,
+      p.state,
+      p.notes,
+      p.legalName,
+      p.tradeName,
+      p.registrationStatus,
+      p.registrationType,
+      p.registrationDate,
+      p.businessAddress,
+      p.stateCode,
+      p.lastGstVerifiedAt,
+      p.gstDetails !== undefined ? JSON.stringify(p.gstDetails || {}) : undefined,
+      id
+    ]
   );
   if (!rows[0]) throw Object.assign(new Error('Customer not found'), { statusCode: 404 });
   await writeAudit(client, 'Customers', 'Customer Updated', `Updated customer profile ${id}`, p.actor);
   return { item: mapCustomer(rows[0]) };
 }));
 
-app.patch('/api/customers/:id/toggle', withTx(async (req, client) => {
+app.patch('/api/customers/:id/toggle', requireAnyModule(['customers']), withTx(async (req, client) => {
   const { id } = req.params;
   const { rows } = await client.query(
     `UPDATE customers SET status = CASE WHEN status = 'Active' THEN 'Inactive' ELSE 'Active' END WHERE id = $1 RETURNING *`,
@@ -673,7 +1095,7 @@ app.patch('/api/customers/:id/toggle', withTx(async (req, client) => {
 }));
 
 // Quotations
-app.post('/api/quotations', withTx(async (req, client) => {
+app.post('/api/quotations', requireAnyModule(['quotations']), withTx(async (req, client) => {
   const p = req.body || {};
   const qNum = await nextCode(client, 'QTN-2026-', 'quotations', 'quotation_number');
   const partName = String(p.partName || '').trim() || 'Untitled Draft Quotation';
@@ -703,16 +1125,20 @@ app.post('/api/quotations', withTx(async (req, client) => {
   return { item: mapQuotation(rows[0]) };
 }));
 
-app.patch('/api/quotations/:id/status', withTx(async (req, client) => {
+const ALLOWED_QUOTE_STATUSES = new Set(['Draft', 'Sent', 'Approved', 'Converted', 'Rejected']);
+app.patch('/api/quotations/:id/status', requireAnyModule(['quotations']), withTx(async (req, client) => {
   const { id } = req.params;
-  const { status, actor } = req.body;
+  const { status, actor } = req.body || {};
+  if (!ALLOWED_QUOTE_STATUSES.has(status)) {
+    throw Object.assign(new Error('Invalid quotation status.'), { statusCode: 400 });
+  }
   const { rows } = await client.query('UPDATE quotations SET status = $1 WHERE id = $2 RETURNING *', [status, id]);
   if (!rows[0]) throw Object.assign(new Error('Quotation not found'), { statusCode: 404 });
   await writeAudit(client, 'Quotations', 'Status Updated', `${id} marked ${status}`, actor);
   return { item: mapQuotation(rows[0]) };
 }));
 
-app.put('/api/quotations/:id', withTx(async (req, client) => {
+app.put('/api/quotations/:id', requireAnyModule(['quotations']), withTx(async (req, client) => {
   const { id } = req.params;
   const p = req.body;
   const existingRes = await client.query('SELECT * FROM quotations WHERE id = $1', [id]);
@@ -758,9 +1184,9 @@ app.put('/api/quotations/:id', withTx(async (req, client) => {
   return { item: mapQuotation(rows[0]) };
 }));
 
-app.post('/api/quotations/:id/convert', withTx(async (req, client) => {
+app.post('/api/quotations/:id/convert', requireAnyModule(['quotations']), withTx(async (req, client) => {
   const { id } = req.params;
-  const { rows } = await client.query('SELECT * FROM quotations WHERE id = $1', [id]);
+  const { rows } = await client.query('SELECT * FROM quotations WHERE id = $1 FOR UPDATE', [id]);
   const qtn = rows[0];
   if (!qtn) throw Object.assign(new Error('Quotation not found'), { statusCode: 404 });
   if (qtn.converted_job_id) throw Object.assign(new Error(`Already converted to ${qtn.converted_job_id}`), { statusCode: 400 });
@@ -811,7 +1237,7 @@ app.post('/api/quotations/:id/convert', withTx(async (req, client) => {
 }));
 
 // Projects / Jobs
-app.post('/api/jobs', withTx(async (req, client) => {
+app.post('/api/jobs', requireAnyModule(['jobs']), withTx(async (req, client) => {
   const p = req.body || {};
   const partName = String(p.partName || '').trim();
   if (!partName) {
@@ -852,41 +1278,82 @@ app.post('/api/jobs', withTx(async (req, client) => {
   return { item: mapJob(rows[0]) };
 }));
 
-app.patch('/api/jobs/:id', withTx(async (req, client) => {
+app.patch('/api/jobs/:id', requireAnyModule(['jobs']), withTx(async (req, client) => {
   const { id } = req.params;
-  const u = req.body;
-  const actualDate = u.status === 'Completed' ? todayISO() : null;
+  const u = req.body || {};
+  const existingRes = await client.query('SELECT * FROM jobs WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Job not found'), { statusCode: 404 });
+
+  const nextStatus = u.status ?? existing.status;
+  const nextActualDate =
+    nextStatus === 'Completed' && !existing.actual_completion_date
+      ? todayISO()
+      : existing.actual_completion_date || '';
+
   const { rows } = await client.query(
     `UPDATE jobs SET
-      status = COALESCE($1, status),
-      actual_completion_date = CASE WHEN $2 IS NOT NULL AND actual_completion_date = '' THEN $2 ELSE actual_completion_date END
+      status = $1,
+      actual_completion_date = $2
      WHERE id = $3 RETURNING *`,
-    [u.status, actualDate, id]
+    [nextStatus, nextActualDate, id]
   );
-  if (!rows[0]) throw Object.assign(new Error('Job not found'), { statusCode: 404 });
   await writeAudit(client, 'Projects & Jobs', 'Job Updated', `Updated ${id}${u.status ? ` → ${u.status}` : ''}`, u.actor);
   return { item: mapJob(rows[0]) };
 }));
 
+app.delete('/api/jobs/:id', requireAnyModule(['jobs']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const existingRes = await client.query('SELECT * FROM jobs WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Job not found'), { statusCode: 404 });
+
+  await client.query(
+    `UPDATE dispatches
+     SET job_reference = CASE WHEN COALESCE(job_reference, '') = '' THEN $2 ELSE job_reference END
+     WHERE job_id = $1`,
+    [id, existing.job_number || id]
+  );
+  await client.query('DELETE FROM jobs WHERE id = $1', [id]);
+  await client.query(
+    `UPDATE quotations
+     SET converted_job_id = '',
+         status = CASE WHEN status = 'Converted' THEN 'Approved' ELSE status END
+     WHERE converted_job_id = $1`,
+    [id]
+  );
+  await writeAudit(
+    client,
+    'Projects & Jobs',
+    'Job Deleted',
+    `Deleted ${existing.job_number || id} (${existing.part_name || ''})`,
+    req.body?.actor
+  );
+  return { ok: true, id };
+}));
+
 // Site Work Logs
-app.post('/api/site-logs', withTx(async (req, client) => {
+app.post('/api/site-logs', requireAnyModule(['production']), withTx(async (req, client) => {
   const p = req.body || {};
-  const jobId = requireId(p.jobId, 'Project / Job');
-  const jobRes = await client.query('SELECT * FROM jobs WHERE id = $1', [jobId]);
-  if (!jobRes.rows[0]) throw Object.assign(new Error('Selected project / job was not found.'), { statusCode: 404 });
+  const jobInput = requireId(p.jobId, 'Project / Job');
+  const jobRes = await client.query('SELECT * FROM jobs WHERE id = $1 OR job_number = $1', [jobInput]);
+  const matchedJob = jobRes.rows[0] || null;
+  const linkedJobId = matchedJob ? matchedJob.id : null;
+  const jobReference = matchedJob ? '' : jobInput;
 
   const id = await nextCode(client, 'SIT-', 'site_logs', 'id');
   const completedQty = toNum(p.completedQty, 0);
   const rejectedQty = toNum(p.rejectedQty, 0);
   const { rows } = await client.query(
-    `INSERT INTO site_logs (id, date, job_id, machine_id, operator_name, shift, planned_qty, completed_qty, rejected_qty, production_time_hrs, downtime_hrs, downtime_reason, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+    `INSERT INTO site_logs (id, date, job_id, job_reference, machine_id, operator_name, shift, planned_qty, completed_qty, rejected_qty, production_time_hrs, downtime_hrs, downtime_reason, notes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
     [
       id,
       todayISO(),
-      jobId,
+      linkedJobId,
+      jobReference,
       p.machineId || '',
-      p.operatorName || '',
+      String(p.operatorName || '').trim(),
       p.shift || 'Day Shift',
       toNum(p.plannedQty, 0),
       completedQty,
@@ -898,24 +1365,119 @@ app.post('/api/site-logs', withTx(async (req, client) => {
     ]
   );
 
-  const j = jobRes.rows[0];
-  const newCompleted = Math.min(Number(j.quantity), Number(j.completed_qty || 0) + completedQty);
-  const newRejected = Number(j.rejected_qty || 0) + rejectedQty;
-  let nextStatus = j.status;
-  if (['PO Received', 'Material Pending', 'Site Survey'].includes(j.status)) nextStatus = 'Work in Progress';
-  if (newCompleted >= Number(j.quantity) && nextStatus === 'Work in Progress') nextStatus = 'Testing & Commissioning';
-  const upd = await client.query(
-    'UPDATE jobs SET completed_qty = $1, rejected_qty = $2, status = $3 WHERE id = $4 RETURNING *',
-    [newCompleted, newRejected, nextStatus, jobId]
-  );
-  const updatedJob = mapJob(upd.rows[0]);
+  let updatedJob = null;
+  if (matchedJob) {
+    const j = matchedJob;
+    const newCompleted = Math.min(Number(j.quantity), Number(j.completed_qty || 0) + completedQty);
+    const newRejected = Number(j.rejected_qty || 0) + rejectedQty;
+    let nextStatus = j.status;
+    if (['PO Received', 'Material Pending', 'Site Survey'].includes(j.status)) nextStatus = 'Work in Progress';
+    if (newCompleted >= Number(j.quantity) && nextStatus === 'Work in Progress') nextStatus = 'Completed';
+    const upd = await client.query(
+      `UPDATE jobs SET completed_qty = $1, rejected_qty = $2, status = $3, actual_completion_date = CASE WHEN $3 = 'Completed' AND actual_completion_date = '' THEN $4 ELSE actual_completion_date END WHERE id = $5 RETURNING *`,
+      [newCompleted, newRejected, nextStatus, todayISO(), j.id]
+    );
+    updatedJob = mapJob(upd.rows[0]);
+  }
 
-  await writeAudit(client, 'Site Work', 'Site Log Saved', `${jobId}: +${completedQty} completed (${p.operatorName})`, p.actor);
+  await writeAudit(client, 'Site Work', 'Site Log Saved', `${jobInput}: +${completedQty} completed (${p.operatorName})`, p.actor);
   return { item: mapSiteLog(rows[0]), updatedJob };
 }));
 
+app.put('/api/site-logs/:id', requireAnyModule(['production']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const p = req.body || {};
+  const existingRes = await client.query('SELECT * FROM site_logs WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Site work entry not found'), { statusCode: 404 });
+
+  const jobInput = requireId(p.jobId, 'Project / Job');
+  const jobRes = await client.query('SELECT * FROM jobs WHERE id = $1 OR job_number = $1', [jobInput]);
+  const matchedJob = jobRes.rows[0] || null;
+  const linkedJobId = matchedJob ? matchedJob.id : null;
+  const jobReference = matchedJob ? '' : jobInput;
+
+  const completedQty = toNum(p.completedQty, 0);
+  const rejectedQty = toNum(p.rejectedQty, 0);
+
+  const { rows } = await client.query(
+    `UPDATE site_logs SET
+      job_id = $1,
+      job_reference = $2,
+      machine_id = $3,
+      operator_name = $4,
+      shift = $5,
+      planned_qty = $6,
+      completed_qty = $7,
+      rejected_qty = $8,
+      production_time_hrs = $9,
+      downtime_hrs = $10,
+      downtime_reason = $11,
+      notes = $12
+     WHERE id = $13 RETURNING *`,
+    [
+      linkedJobId,
+      jobReference,
+      p.machineId ?? existing.machine_id ?? '',
+      String(p.operatorName ?? existing.operator_name ?? '').trim(),
+      p.shift || existing.shift || 'Day Shift',
+      toNum(p.plannedQty, Number(existing.planned_qty || 0)),
+      completedQty,
+      rejectedQty,
+      toNum(p.productionTimeHrs, Number(existing.production_time_hrs || 0)),
+      toNum(p.downtimeHrs, Number(existing.downtime_hrs || 0)),
+      p.downtimeReason ?? existing.downtime_reason ?? '',
+      p.notes ?? existing.notes ?? '',
+      id
+    ]
+  );
+
+  const updatedJobs = [];
+  const oldCompleted = Number(existing.completed_qty || 0);
+  const oldRejected = Number(existing.rejected_qty || 0);
+
+  if (existing.job_id && existing.job_id === linkedJobId && matchedJob) {
+    const nextComp = Math.max(0, Math.min(Number(matchedJob.quantity), Number(matchedJob.completed_qty || 0) + (completedQty - oldCompleted)));
+    const nextRej = Math.max(0, Number(matchedJob.rejected_qty || 0) + (rejectedQty - oldRejected));
+    let nextStatus = matchedJob.status;
+    if (nextComp >= Number(matchedJob.quantity) && nextStatus === 'Work in Progress') nextStatus = 'Completed';
+    const upd = await client.query(
+      `UPDATE jobs SET completed_qty = $1, rejected_qty = $2, status = $3, actual_completion_date = CASE WHEN $3 = 'Completed' AND actual_completion_date = '' THEN $4 ELSE actual_completion_date END WHERE id = $5 RETURNING *`,
+      [nextComp, nextRej, nextStatus, todayISO(), matchedJob.id]
+    );
+    if (upd.rows[0]) updatedJobs.push(mapJob(upd.rows[0]));
+  } else {
+    if (existing.job_id) {
+      const oldJobRes = await client.query('SELECT * FROM jobs WHERE id = $1', [existing.job_id]);
+      if (oldJobRes.rows[0]) {
+        const oj = oldJobRes.rows[0];
+        const updOld = await client.query(
+          'UPDATE jobs SET completed_qty = GREATEST(0, completed_qty - $1), rejected_qty = GREATEST(0, rejected_qty - $2) WHERE id = $3 RETURNING *',
+          [oldCompleted, oldRejected, oj.id]
+        );
+        if (updOld.rows[0]) updatedJobs.push(mapJob(updOld.rows[0]));
+      }
+    }
+    if (matchedJob) {
+      const nextComp = Math.min(Number(matchedJob.quantity), Number(matchedJob.completed_qty || 0) + completedQty);
+      const nextRej = Number(matchedJob.rejected_qty || 0) + rejectedQty;
+      let nextStatus = matchedJob.status;
+      if (['PO Received', 'Material Pending', 'Site Survey'].includes(nextStatus)) nextStatus = 'Work in Progress';
+      if (nextComp >= Number(matchedJob.quantity) && nextStatus === 'Work in Progress') nextStatus = 'Completed';
+      const updNew = await client.query(
+        `UPDATE jobs SET completed_qty = $1, rejected_qty = $2, status = $3, actual_completion_date = CASE WHEN $3 = 'Completed' AND actual_completion_date = '' THEN $4 ELSE actual_completion_date END WHERE id = $5 RETURNING *`,
+        [nextComp, nextRej, nextStatus, todayISO(), matchedJob.id]
+      );
+      if (updNew.rows[0]) updatedJobs.push(mapJob(updNew.rows[0]));
+    }
+  }
+
+  await writeAudit(client, 'Site Work', 'Site Log Updated', `Updated ${id} (${jobInput})`, p.actor);
+  return { item: mapSiteLog(rows[0]), updatedJobs };
+}));
+
 // AMC & Service Contracts
-app.post('/api/amc', withTx(async (req, client) => {
+app.post('/api/amc', requireAnyModule(['machines']), withTx(async (req, client) => {
   const p = req.body || {};
   const siteName = String(p.siteName || '').trim();
   if (!siteName) {
@@ -948,16 +1510,20 @@ app.post('/api/amc', withTx(async (req, client) => {
   return { item: mapAmc(rows[0]) };
 }));
 
-app.patch('/api/amc/:id/status', withTx(async (req, client) => {
+const ALLOWED_AMC_STATUSES = new Set(['Active', 'PM Due', 'Breakdown Call', 'Expired']);
+app.patch('/api/amc/:id/status', requireAnyModule(['machines']), withTx(async (req, client) => {
   const { id } = req.params;
-  const { status, actor } = req.body;
+  const { status, actor } = req.body || {};
+  if (!ALLOWED_AMC_STATUSES.has(status)) {
+    throw Object.assign(new Error('Invalid AMC status.'), { statusCode: 400 });
+  }
   const { rows } = await client.query('UPDATE amc_contracts SET status = $1 WHERE id = $2 RETURNING *', [status, id]);
   if (!rows[0]) throw Object.assign(new Error('AMC Contract not found'), { statusCode: 404 });
   await writeAudit(client, 'AMC & Service', 'Status Changed', `AMC ${id} → ${status}`, actor);
   return { item: mapAmc(rows[0]) };
 }));
 
-app.post('/api/service-logs', withTx(async (req, client) => {
+app.post('/api/service-logs', requireAnyModule(['machines']), withTx(async (req, client) => {
   const p = req.body || {};
   const contractId = requireId(p.contractId, 'AMC Contract');
   const amcCheck = await client.query('SELECT id FROM amc_contracts WHERE id = $1', [contractId]);
@@ -998,7 +1564,7 @@ app.post('/api/service-logs', withTx(async (req, client) => {
   return { item: mapServiceLog(rows[0]), updatedAmc: amcRes.rows[0] ? mapAmc(amcRes.rows[0]) : null, expense };
 }));
 
-app.patch('/api/service-logs/:id/complete', withTx(async (req, client) => {
+app.patch('/api/service-logs/:id/complete', requireAnyModule(['machines']), withTx(async (req, client) => {
   const { id } = req.params;
   const { rows } = await client.query(`UPDATE service_logs SET status = 'Completed' WHERE id = $1 RETURNING *`, [id]);
   if (!rows[0]) throw Object.assign(new Error('Service log not found'), { statusCode: 404 });
@@ -1016,8 +1582,178 @@ app.patch('/api/service-logs/:id/complete', withTx(async (req, client) => {
   return { item: mapServiceLog(srv), updatedAmc };
 }));
 
+function normalizeServiceInvoiceItems(rawItems) {
+  const list = Array.isArray(rawItems) ? rawItems : [];
+  if (list.length === 0) {
+    throw Object.assign(new Error('Please add at least one machine / service line item.'), { statusCode: 400 });
+  }
+  return list.map((it, idx) => {
+    const mcDetail = String(it.mcDetail || it.description || it.itemName || '').trim();
+    if (!mcDetail) {
+      throw Object.assign(new Error(`Row #${idx + 1}: M/C Detail is required.`), { statusCode: 400 });
+    }
+    const qty = requirePositiveNum(it.qty ?? it.quantity, `Row #${idx + 1} quantity`);
+    const rate = toNum(it.rate ?? it.unitPrice, 0);
+    if (!Number.isFinite(rate) || rate < 0) {
+      throw Object.assign(new Error(`Row #${idx + 1}: rate cannot be negative.`), { statusCode: 400 });
+    }
+    return {
+      mcDetail,
+      serialMake: String(it.serialMake || it.serialNo || it.make || '').trim(),
+      qty,
+      rate
+    };
+  });
+}
+
+const ALLOWED_SERVICE_INV_STATUSES = new Set(['Draft', 'Sent', 'Accepted', 'Paid']);
+
+app.post('/api/service-invoices', requireAnyModule(['machines']), withTx(async (req, client) => {
+  const p = req.body || {};
+  const customerId = nullableId(p.customerId);
+  const customerName = String(p.customerName || '').trim();
+  if (!customerId && !customerName) {
+    throw Object.assign(new Error('Please select or enter a customer name (TO).'), { statusCode: 400 });
+  }
+  const cleanItems = normalizeServiceInvoiceItems(p.items);
+  const signatoryMobile = validatePhone10(p.signatoryMobile, 'Signatory mobile');
+  const invNum = await nextCode(client, 'SRV-INV-2026-', 'service_invoices', 'invoice_number');
+  const status = ALLOWED_SERVICE_INV_STATUSES.has(p.status) ? p.status : 'Sent';
+  const gstRate = toNum(p.gstRate, 0);
+
+  const { rows } = await client.query(
+    `INSERT INTO service_invoices
+      (id, invoice_number, date, amc_id, customer_id, customer_name, location, address, gstin, kind_attn, subject, intro_text, contract_covers, routine_covers, exclusions, period_from, period_to, closing_note, signatory_name, signatory_mobile, gst_rate, status, items)
+     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING *`,
+    [
+      invNum,
+      p.date || todayISO(),
+      nullableId(p.amcId),
+      customerId,
+      customerName,
+      String(p.location || '').trim(),
+      String(p.address || '').trim(),
+      String(p.gstin || '').trim().toUpperCase(),
+      String(p.kindAttn || '').trim(),
+      String(p.subject || '').trim(),
+      String(p.introText || '').trim(),
+      String(p.contractCovers || '').trim(),
+      String(p.routineCovers || '').trim(),
+      String(p.exclusions || '').trim(),
+      String(p.periodFrom || '').trim(),
+      String(p.periodTo || '').trim(),
+      String(p.closingNote || '').trim(),
+      String(p.signatoryName || 'Akshay Barot').trim() || 'Akshay Barot',
+      signatoryMobile || '7383172631',
+      gstRate,
+      status,
+      JSON.stringify(cleanItems)
+    ]
+  );
+  await writeAudit(client, 'AMC & Service', 'Service Invoice Created', `Created ${invNum} (${cleanItems.length} rows)`, p.actor);
+  return { item: mapServiceInvoice(rows[0]) };
+}));
+
+app.put('/api/service-invoices/:id', requireAnyModule(['machines']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const p = req.body || {};
+  const existingRes = await client.query('SELECT * FROM service_invoices WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Service invoice not found'), { statusCode: 404 });
+
+  const customerId = p.customerId !== undefined ? nullableId(p.customerId) : existing.customer_id;
+  const customerName = p.customerName !== undefined ? String(p.customerName || '').trim() : existing.customer_name;
+  if (!customerId && !customerName) {
+    throw Object.assign(new Error('Please select or enter a customer name (TO).'), { statusCode: 400 });
+  }
+  const cleanItems = normalizeServiceInvoiceItems(p.items !== undefined ? p.items : existing.items);
+  const signatoryMobile =
+    p.signatoryMobile !== undefined
+      ? validatePhone10(p.signatoryMobile, 'Signatory mobile')
+      : existing.signatory_mobile;
+  const status = ALLOWED_SERVICE_INV_STATUSES.has(p.status) ? p.status : existing.status;
+  const gstRate = toNum(p.gstRate, Number(existing.gst_rate ?? 0));
+
+  const { rows } = await client.query(
+    `UPDATE service_invoices SET
+      date = $1,
+      amc_id = $2,
+      customer_id = $3,
+      customer_name = $4,
+      location = $5,
+      address = $6,
+      gstin = $7,
+      kind_attn = $8,
+      subject = $9,
+      intro_text = $10,
+      contract_covers = $11,
+      routine_covers = $12,
+      exclusions = $13,
+      period_from = $14,
+      period_to = $15,
+      closing_note = $16,
+      signatory_name = $17,
+      signatory_mobile = $18,
+      gst_rate = $19,
+      status = $20,
+      items = $21
+     WHERE id = $22 RETURNING *`,
+    [
+      p.date !== undefined ? String(p.date || existing.date) : existing.date,
+      p.amcId !== undefined ? nullableId(p.amcId) : existing.amc_id,
+      customerId,
+      customerName,
+      p.location !== undefined ? String(p.location || '').trim() : existing.location,
+      p.address !== undefined ? String(p.address || '').trim() : existing.address,
+      p.gstin !== undefined ? String(p.gstin || '').trim().toUpperCase() : existing.gstin,
+      p.kindAttn !== undefined ? String(p.kindAttn || '').trim() : existing.kind_attn,
+      p.subject !== undefined ? String(p.subject || '').trim() : existing.subject,
+      p.introText !== undefined ? String(p.introText || '').trim() : existing.intro_text,
+      p.contractCovers !== undefined ? String(p.contractCovers || '').trim() : existing.contract_covers,
+      p.routineCovers !== undefined ? String(p.routineCovers || '').trim() : existing.routine_covers,
+      p.exclusions !== undefined ? String(p.exclusions || '').trim() : existing.exclusions,
+      p.periodFrom !== undefined ? String(p.periodFrom || '').trim() : existing.period_from,
+      p.periodTo !== undefined ? String(p.periodTo || '').trim() : existing.period_to,
+      p.closingNote !== undefined ? String(p.closingNote || '').trim() : existing.closing_note,
+      p.signatoryName !== undefined ? String(p.signatoryName || 'Akshay Barot').trim() : existing.signatory_name,
+      signatoryMobile || existing.signatory_mobile,
+      gstRate,
+      status,
+      JSON.stringify(cleanItems),
+      id
+    ]
+  );
+  await writeAudit(client, 'AMC & Service', 'Service Invoice Updated', `Updated ${existing.invoice_number}`, p.actor);
+  return { item: mapServiceInvoice(rows[0]) };
+}));
+
+app.patch('/api/service-invoices/:id/status', requireAnyModule(['machines']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const { status, actor } = req.body || {};
+  if (!ALLOWED_SERVICE_INV_STATUSES.has(status)) {
+    throw Object.assign(new Error('Invalid service invoice status.'), { statusCode: 400 });
+  }
+  const { rows } = await client.query(
+    'UPDATE service_invoices SET status = $1 WHERE id = $2 RETURNING *',
+    [status, id]
+  );
+  if (!rows[0]) throw Object.assign(new Error('Service invoice not found'), { statusCode: 404 });
+  await writeAudit(client, 'AMC & Service', 'Service Invoice Status', `${rows[0].invoice_number} marked ${status}`, actor);
+  return { item: mapServiceInvoice(rows[0]) };
+}));
+
+app.delete('/api/service-invoices/:id', requireAnyModule(['machines']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const existingRes = await client.query('SELECT * FROM service_invoices WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Service invoice not found'), { statusCode: 404 });
+  await client.query('DELETE FROM service_invoices WHERE id = $1', [id]);
+  await writeAudit(client, 'AMC & Service', 'Service Invoice Deleted', `Deleted ${existing.invoice_number}`, req.body?.actor);
+  return { ok: true, id };
+}));
+
 // Materials & Stock Transactions
-app.post('/api/materials', withTx(async (req, client) => {
+app.post('/api/materials', requireAnyModule(['materials', 'suppliers']), withTx(async (req, client) => {
   const p = req.body || {};
   const name = String(p.name || '').trim();
   if (!name) throw Object.assign(new Error('Material name is required.'), { statusCode: 400 });
@@ -1043,15 +1779,21 @@ app.post('/api/materials', withTx(async (req, client) => {
   return { item: mapMaterial(rows[0]), stockTx };
 }));
 
-app.post('/api/stock-transactions', withTx(async (req, client) => {
+const ALLOWED_STOCK_TX_TYPES = new Set(['Inward', 'Issue to Job', 'Outward']);
+app.post('/api/stock-transactions', requireAnyModule(['materials', 'suppliers']), withTx(async (req, client) => {
   const p = req.body || {};
+  if (!ALLOWED_STOCK_TX_TYPES.has(p.type)) {
+    throw Object.assign(new Error('Invalid stock transaction type.'), { statusCode: 400 });
+  }
   const materialId = requireId(p.materialId, 'Material');
-  const matRes = await client.query('SELECT * FROM materials WHERE id = $1', [materialId]);
+  const matRes = await client.query('SELECT * FROM materials WHERE id = $1 FOR UPDATE', [materialId]);
   const mat = matRes.rows[0];
   if (!mat) throw Object.assign(new Error('Material not found'), { statusCode: 404 });
 
   const qty = toNum(p.quantity, 0);
+  const scrapQty = toNum(p.scrapQty, 0);
   if (qty <= 0) throw Object.assign(new Error('Quantity must be greater than zero.'), { statusCode: 400 });
+  if (scrapQty < 0) throw Object.assign(new Error('Scrap quantity cannot be negative.'), { statusCode: 400 });
   if (p.type !== 'Inward' && qty > Number(mat.stock_qty)) {
     throw Object.assign(new Error(`Insufficient stock for ${mat.name}. Available: ${mat.stock_qty} ${mat.uom}`), { statusCode: 400 });
   }
@@ -1074,7 +1816,7 @@ app.post('/api/stock-transactions', withTx(async (req, client) => {
 }));
 
 // Tools & Refrigerant
-app.post('/api/tooling', withTx(async (req, client) => {
+app.post('/api/tooling', requireAnyModule(['tooling']), withTx(async (req, client) => {
   const p = req.body || {};
   const name = String(p.name || '').trim();
   if (!name) throw Object.assign(new Error('Tool / Refrigerant name is required.'), { statusCode: 400 });
@@ -1088,10 +1830,14 @@ app.post('/api/tooling', withTx(async (req, client) => {
   return { item: mapTooling(rows[0]) };
 }));
 
-app.post('/api/tooling-logs', withTx(async (req, client) => {
+const ALLOWED_TOOLING_TX_TYPES = new Set(['Purchase', 'Issue to Job']);
+app.post('/api/tooling-logs', requireAnyModule(['tooling']), withTx(async (req, client) => {
   const p = req.body || {};
+  if (!ALLOWED_TOOLING_TX_TYPES.has(p.type)) {
+    throw Object.assign(new Error('Invalid tooling transaction type.'), { statusCode: 400 });
+  }
   const toolingId = requireId(p.toolingId, 'Tool / Refrigerant item');
-  const tRes = await client.query('SELECT * FROM tooling WHERE id = $1', [toolingId]);
+  const tRes = await client.query('SELECT * FROM tooling WHERE id = $1 FOR UPDATE', [toolingId]);
   const tool = tRes.rows[0];
   if (!tool) throw Object.assign(new Error('Item not found'), { statusCode: 404 });
   const qty = toNum(p.quantity, 0);
@@ -1112,74 +1858,319 @@ app.post('/api/tooling-logs', withTx(async (req, client) => {
 }));
 
 // Suppliers & Purchase Orders
-app.post('/api/suppliers', withTx(async (req, client) => {
+app.post('/api/suppliers', requireAnyModule(['suppliers']), withTx(async (req, client) => {
   const p = req.body || {};
   const name = String(p.name || '').trim();
   if (!name) throw Object.assign(new Error('Supplier name is required.'), { statusCode: 400 });
+  const cleanPhone = validatePhone10(p.phone, 'Phone number');
+  const cleanEmail = validateEmail(p.email, false, 'Email');
+  const gstNumber = String(p.gstNumber || p.gstin || '').trim().toUpperCase();
   const id = await nextCode(client, 'SUP-', 'suppliers', 'id');
   const { rows } = await client.query(
-    `INSERT INTO suppliers (id, name, contact_person, phone, email, gst_number, address, materials_supplied, outstanding_balance)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0) RETURNING *`,
-    [id, name, p.contactPerson || '', p.phone || '', p.email || '', p.gstNumber || '', p.address || '', p.materialsSupplied || '']
+    `INSERT INTO suppliers (
+      id, name, contact_person, phone, email, gst_number, address, materials_supplied, outstanding_balance,
+      legal_name, trade_name, registration_status, registration_type, registration_date, business_address, state_code, last_gst_verified_at, gst_details
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *`,
+    [
+      id,
+      name,
+      p.contactPerson || '',
+      cleanPhone,
+      cleanEmail,
+      gstNumber,
+      p.address || '',
+      p.materialsSupplied || '',
+      p.legalName || '',
+      p.tradeName || '',
+      p.registrationStatus || '',
+      p.registrationType || '',
+      p.registrationDate || '',
+      p.businessAddress || p.address || '',
+      p.stateCode || (gstNumber.length >= 2 ? gstNumber.slice(0, 2) : ''),
+      p.lastGstVerifiedAt || '',
+      JSON.stringify(p.gstDetails && typeof p.gstDetails === 'object' ? p.gstDetails : {})
+    ]
   );
   await writeAudit(client, 'Suppliers', 'Supplier Added', `Registered supplier ${name}`, p.actor);
   return { item: mapSupplier(rows[0]) };
 }));
 
-app.post('/api/purchase-orders', withTx(async (req, client) => {
+app.put('/api/suppliers/:id', requireAnyModule(['suppliers']), withTx(async (req, client) => {
+  const { id } = req.params;
   const p = req.body || {};
-  const supplierId = requireId(p.supplierId, 'Supplier');
-  const supCheck = await client.query('SELECT id FROM suppliers WHERE id = $1', [supplierId]);
-  if (!supCheck.rows[0]) throw Object.assign(new Error('Selected supplier was not found.'), { statusCode: 404 });
-  const itemName = String(p.itemName || '').trim();
-  if (!itemName) throw Object.assign(new Error('Item description is required.'), { statusCode: 400 });
+  const cleanPhone = p.phone !== undefined ? validatePhone10(p.phone, 'Phone number') : undefined;
+  const cleanEmail = p.email !== undefined ? validateEmail(p.email, false, 'Email') : undefined;
+  const gstVal = p.gstNumber !== undefined ? String(p.gstNumber || '').trim().toUpperCase() : p.gstin !== undefined ? String(p.gstin || '').trim().toUpperCase() : undefined;
+  const { rows } = await client.query(
+    `UPDATE suppliers SET
+      name = COALESCE($1, name),
+      contact_person = COALESCE($2, contact_person),
+      phone = COALESCE($3, phone),
+      email = COALESCE($4, email),
+      gst_number = COALESCE($5, gst_number),
+      address = COALESCE($6, address),
+      materials_supplied = COALESCE($7, materials_supplied),
+      legal_name = COALESCE($8, legal_name),
+      trade_name = COALESCE($9, trade_name),
+      registration_status = COALESCE($10, registration_status),
+      registration_type = COALESCE($11, registration_type),
+      registration_date = COALESCE($12, registration_date),
+      business_address = COALESCE($13, business_address),
+      state_code = COALESCE($14, state_code),
+      last_gst_verified_at = COALESCE($15, last_gst_verified_at),
+      gst_details = COALESCE($16, gst_details)
+     WHERE id = $17 RETURNING *`,
+    [
+      p.name,
+      p.contactPerson,
+      cleanPhone,
+      cleanEmail,
+      gstVal,
+      p.address,
+      p.materialsSupplied,
+      p.legalName,
+      p.tradeName,
+      p.registrationStatus,
+      p.registrationType,
+      p.registrationDate,
+      p.businessAddress,
+      p.stateCode,
+      p.lastGstVerifiedAt,
+      p.gstDetails !== undefined ? JSON.stringify(p.gstDetails || {}) : undefined,
+      id
+    ]
+  );
+  if (!rows[0]) throw Object.assign(new Error('Supplier not found'), { statusCode: 404 });
+  await writeAudit(client, 'Suppliers', 'Supplier Updated', `Updated supplier ${rows[0].name} (${id})`, p.actor);
+  return { item: mapSupplier(rows[0]) };
+}));
+
+async function resolvePoSupplierAndItems(client, p) {
+  let supplierId = nullableId(p.supplierId);
+  let supplierName = String(p.supplierName || '').trim();
+  let createdSupplier = null;
+
+  if (supplierId) {
+    const supCheck = await client.query('SELECT id, name FROM suppliers WHERE id = $1', [supplierId]);
+    if (!supCheck.rows[0]) throw Object.assign(new Error('Selected supplier was not found.'), { statusCode: 404 });
+    supplierName = supCheck.rows[0].name;
+  } else if (supplierName) {
+    const existingSup = await client.query(
+      'SELECT id, name FROM suppliers WHERE LOWER(TRIM(name)) = LOWER(TRIM($1))',
+      [supplierName]
+    );
+    if (existingSup.rows[0]) {
+      supplierId = existingSup.rows[0].id;
+      supplierName = existingSup.rows[0].name;
+    } else {
+      const supId = await nextCode(client, 'SUP-', 'suppliers', 'id');
+      const supRes = await client.query(
+        `INSERT INTO suppliers (id, name, contact_person, phone, email, gst_number, address, materials_supplied, outstanding_balance)
+         VALUES ($1, $2, '', '', '', '', '', '', 0) RETURNING *`,
+        [supId, supplierName]
+      );
+      createdSupplier = mapSupplier(supRes.rows[0]);
+      supplierId = createdSupplier.id;
+    }
+  } else {
+    throw Object.assign(new Error('Supplier is required.'), { statusCode: 400 });
+  }
+
+  const rawItems = Array.isArray(p.items) && p.items.length > 0
+    ? p.items
+    : [{ materialId: p.materialId || '', itemName: p.itemName, quantity: p.quantity, unitPrice: p.unitPrice }];
+  const items = rawItems
+    .map((it) => ({
+      materialId: String(it.materialId || '').trim(),
+      itemName: String(it.itemName || '').trim(),
+      quantity: toNum(it.quantity, 0),
+      unitPrice: toNum(it.unitPrice, 0)
+    }))
+    .filter((it) => it.itemName);
+
+  if (items.length === 0) {
+    throw Object.assign(new Error('At least one item description is required.'), { statusCode: 400 });
+  }
+  for (const it of items) {
+    if (it.quantity <= 0) {
+      throw Object.assign(new Error(`Quantity must be greater than 0 for "${it.itemName}".`), { statusCode: 400 });
+    }
+    if (it.unitPrice < 0) {
+      throw Object.assign(new Error(`Unit price cannot be negative for "${it.itemName}".`), { statusCode: 400 });
+    }
+  }
+
+  const totalQty = items.reduce((s, it) => s + it.quantity, 0);
+  const totalValue = items.reduce((s, it) => s + it.quantity * it.unitPrice, 0);
+  const firstItem = items[0];
+  const summaryItemName =
+    items.length === 1 ? firstItem.itemName : `${firstItem.itemName} + ${items.length - 1} more`;
+  const avgUnitPrice = totalQty > 0 ? Math.round((totalValue / totalQty) * 100) / 100 : 0;
+
+  return { supplierId, supplierName, createdSupplier, items, totalQty, totalValue, firstItem, summaryItemName, avgUnitPrice };
+}
+
+function getPoItemsList(po) {
+  return Array.isArray(po.items) && po.items.length > 0
+    ? po.items
+    : [{ materialId: po.material_id, itemName: po.item_name, quantity: Number(po.quantity), unitPrice: Number(po.unit_price) }];
+}
+
+app.post('/api/purchase-orders', requireAnyModule(['suppliers']), withTx(async (req, client) => {
+  const p = req.body || {};
+  const {
+    supplierId,
+    supplierName,
+    createdSupplier,
+    items,
+    totalQty,
+    firstItem,
+    summaryItemName,
+    avgUnitPrice
+  } = await resolvePoSupplierAndItems(client, p);
 
   const poNum = await nextCode(client, 'PO-2026-', 'purchase_orders', 'po_number');
   const { rows } = await client.query(
-    `INSERT INTO purchase_orders (id, po_number, date, supplier_id, material_id, item_name, quantity, unit_price, status)
-     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, 'Ordered') RETURNING *`,
-    [poNum, todayISO(), supplierId, p.materialId || '', itemName, toNum(p.quantity, 1), toNum(p.unitPrice, 0)]
+    `INSERT INTO purchase_orders (id, po_number, date, supplier_id, supplier_name, material_id, item_name, quantity, unit_price, items, status)
+     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, 'Ordered') RETURNING *`,
+    [poNum, todayISO(), supplierId, supplierName, firstItem.materialId || '', summaryItemName, totalQty, avgUnitPrice, JSON.stringify(items)]
   );
-  await writeAudit(client, 'Suppliers', 'PO Issued', `Issued ${poNum} for ${itemName}`, p.actor);
-  return { item: mapPo(rows[0]) };
+  await writeAudit(client, 'Suppliers', 'PO Issued', `Issued ${poNum} for ${summaryItemName}`, p.actor);
+  return { item: mapPo(rows[0]), createdSupplier };
 }));
 
-app.post('/api/purchase-orders/:id/receive', withTx(async (req, client) => {
+app.put('/api/purchase-orders/:id', requireAnyModule(['suppliers']), withTx(async (req, client) => {
   const { id } = req.params;
-  const poRes = await client.query('SELECT * FROM purchase_orders WHERE id = $1', [id]);
+  const p = req.body || {};
+  const existingRes = await client.query('SELECT * FROM purchase_orders WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Purchase order not found'), { statusCode: 404 });
+
+  const {
+    supplierId,
+    supplierName,
+    createdSupplier,
+    items,
+    totalQty,
+    totalValue,
+    firstItem,
+    summaryItemName,
+    avgUnitPrice
+  } = await resolvePoSupplierAndItems(client, p);
+
+  const { rows } = await client.query(
+    `UPDATE purchase_orders SET
+      supplier_id = $1,
+      supplier_name = $2,
+      material_id = $3,
+      item_name = $4,
+      quantity = $5,
+      unit_price = $6,
+      items = $7
+     WHERE id = $8 RETURNING *`,
+    [supplierId, supplierName, firstItem.materialId || '', summaryItemName, totalQty, avgUnitPrice, JSON.stringify(items), id]
+  );
+
+  const updatedSuppliers = [];
+  const updatedMaterials = [];
+  if (existing.status === 'Received') {
+    const oldItems = getPoItemsList(existing);
+    const oldTotal = oldItems.reduce((s, it) => s + Number(it.quantity || 0) * Number(it.unitPrice || 0), 0);
+
+    if (existing.supplier_id && existing.supplier_id === supplierId) {
+      const diff = totalValue - oldTotal;
+      if (diff !== 0) {
+        const supRes = await client.query(
+          'UPDATE suppliers SET outstanding_balance = GREATEST(0, outstanding_balance + $1) WHERE id = $2 RETURNING *',
+          [diff, supplierId]
+        );
+        if (supRes.rows[0]) updatedSuppliers.push(mapSupplier(supRes.rows[0]));
+      }
+    } else {
+      if (existing.supplier_id && oldTotal !== 0) {
+        const oldSup = await client.query(
+          'UPDATE suppliers SET outstanding_balance = GREATEST(0, outstanding_balance - $1) WHERE id = $2 RETURNING *',
+          [oldTotal, existing.supplier_id]
+        );
+        if (oldSup.rows[0]) updatedSuppliers.push(mapSupplier(oldSup.rows[0]));
+      }
+      if (supplierId && totalValue !== 0) {
+        const newSup = await client.query(
+          'UPDATE suppliers SET outstanding_balance = outstanding_balance + $1 WHERE id = $2 RETURNING *',
+          [totalValue, supplierId]
+        );
+        if (newSup.rows[0]) updatedSuppliers.push(mapSupplier(newSup.rows[0]));
+      }
+    }
+
+    const qtyDeltaByMat = {};
+    for (const it of oldItems) {
+      if (it.materialId) qtyDeltaByMat[it.materialId] = (qtyDeltaByMat[it.materialId] || 0) - Number(it.quantity || 0);
+    }
+    for (const it of items) {
+      if (it.materialId) qtyDeltaByMat[it.materialId] = (qtyDeltaByMat[it.materialId] || 0) + Number(it.quantity || 0);
+    }
+    for (const [matId, delta] of Object.entries(qtyDeltaByMat)) {
+      if (delta === 0) continue;
+      const matUpd = await client.query(
+        'UPDATE materials SET stock_qty = GREATEST(0, stock_qty + $1) WHERE id = $2 RETURNING *',
+        [delta, matId]
+      );
+      if (matUpd.rows[0]) updatedMaterials.push(mapMaterial(matUpd.rows[0]));
+    }
+  }
+
+  await writeAudit(client, 'Suppliers', 'PO Updated', `Updated ${existing.po_number} (${summaryItemName})`, p.actor);
+  return { item: mapPo(rows[0]), createdSupplier, updatedSuppliers, updatedMaterials };
+}));
+
+app.post('/api/purchase-orders/:id/receive', requireAnyModule(['suppliers']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const poRes = await client.query('SELECT * FROM purchase_orders WHERE id = $1 FOR UPDATE', [id]);
   const po = poRes.rows[0];
   if (!po || po.status === 'Received') throw Object.assign(new Error('PO not found or already received'), { statusCode: 400 });
 
   const updPo = await client.query(`UPDATE purchase_orders SET status = 'Received' WHERE id = $1 RETURNING *`, [id]);
-  const poTotal = Number(po.quantity) * Number(po.unit_price);
+  const itemsList = getPoItemsList(po);
+  const poTotal = itemsList.reduce((s, it) => s + Number(it.quantity || 0) * Number(it.unitPrice || 0), 0);
   const updSup = await client.query(
     'UPDATE suppliers SET outstanding_balance = outstanding_balance + $1 WHERE id = $2 RETURNING *',
     [poTotal, po.supplier_id]
   );
 
-  let stockTx = null;
-  let updatedMaterial = null;
-  if (po.material_id) {
-    const matRes = await client.query('SELECT * FROM materials WHERE id = $1', [po.material_id]);
+  const stockTxs = [];
+  const updatedMaterials = [];
+  for (const line of itemsList) {
+    if (!line.materialId) continue;
+    const matRes = await client.query('SELECT * FROM materials WHERE id = $1', [line.materialId]);
     if (matRes.rows[0]) {
       const txId = await nextCode(client, 'STK-', 'stock_transactions', 'id');
+      const qty = Number(line.quantity || 0);
       const txRes = await client.query(
         `INSERT INTO stock_transactions (id, date, type, material_id, job_id, quantity, scrap_qty, unit_cost, reference, notes)
          VALUES ($1, $2, 'Inward', $3, '', $4, 0, $5, $6, $7) RETURNING *`,
-        [txId, todayISO(), po.material_id, Number(po.quantity), Number(matRes.rows[0].purchase_price), po.po_number, `Received against ${po.po_number}`]
+        [txId, todayISO(), line.materialId, qty, Number(matRes.rows[0].purchase_price), po.po_number, `Received against ${po.po_number}`]
       );
-      stockTx = mapStockTx(txRes.rows[0]);
-      const matUpd = await client.query('UPDATE materials SET stock_qty = stock_qty + $1 WHERE id = $2 RETURNING *', [Number(po.quantity), po.material_id]);
-      updatedMaterial = mapMaterial(matUpd.rows[0]);
+      stockTxs.push(mapStockTx(txRes.rows[0]));
+      const matUpd = await client.query('UPDATE materials SET stock_qty = stock_qty + $1 WHERE id = $2 RETURNING *', [qty, line.materialId]);
+      updatedMaterials.push(mapMaterial(matUpd.rows[0]));
     }
   }
   await writeAudit(client, 'Suppliers', 'PO Received', `Received ${po.po_number}`, req.body?.actor);
-  return { po: mapPo(updPo.rows[0]), supplier: updSup.rows[0] ? mapSupplier(updSup.rows[0]) : null, stockTx, updatedMaterial };
+  return {
+    po: mapPo(updPo.rows[0]),
+    supplier: updSup.rows[0] ? mapSupplier(updSup.rows[0]) : null,
+    stockTx: stockTxs[0] || null,
+    updatedMaterial: updatedMaterials[0] || null,
+    stockTxs,
+    updatedMaterials
+  };
 }));
 
-app.post('/api/suppliers/:id/pay', withTx(async (req, client) => {
+app.post('/api/suppliers/:id/pay', requireAnyModule(['suppliers']), withTx(async (req, client) => {
   const { id } = req.params;
-  const amt = Number(req.body.amount || 0);
+  const amt = requirePositiveNum(req.body?.amount, 'Payment amount');
   const supRes = await client.query(
     'UPDATE suppliers SET outstanding_balance = GREATEST(0, outstanding_balance - $1) WHERE id = $2 RETURNING *',
     [amt, id]
@@ -1195,8 +2186,188 @@ app.post('/api/suppliers/:id/pay', withTx(async (req, client) => {
   return { supplier: mapSupplier(supRes.rows[0]), expense: mapExpense(expRes.rows[0]) };
 }));
 
+function normalizeSupplierInvoiceItems(rawItems) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw Object.assign(new Error('At least one invoice line item is required.'), { statusCode: 400 });
+  }
+  return rawItems.map((it, idx) => {
+    const description = String(it?.description || it?.itemName || '').trim();
+    if (!description) {
+      throw Object.assign(new Error(`Item #${idx + 1}: description is required.`), { statusCode: 400 });
+    }
+    const qty = requirePositiveNum(it.qty ?? it.quantity, `Item #${idx + 1} quantity`);
+    const rate = toNum(it.rate ?? it.unitPrice, 0);
+    if (!Number.isFinite(rate) || rate < 0) {
+      throw Object.assign(new Error(`Item #${idx + 1}: rate cannot be negative.`), { statusCode: 400 });
+    }
+    return {
+      materialId: String(it.materialId || '').trim(),
+      description,
+      hsn: String(it.hsn || '8415').trim() || '8415',
+      qty,
+      unit: String(it.unit || 'NOS').trim() || 'NOS',
+      rate
+    };
+  });
+}
+
+const ALLOWED_SUP_INV_STATUSES = new Set(['Unpaid', 'Partial', 'Paid']);
+
+const resolvePoReference = async (client, rawPoInput) => {
+  const clean = String(rawPoInput || '').trim();
+  if (!clean) return { poId: null, poReference: '' };
+  const { rows } = await client.query(
+    'SELECT id FROM purchase_orders WHERE id = $1 OR LOWER(po_number) = LOWER($1) LIMIT 1',
+    [clean]
+  );
+  if (rows[0]) {
+    return { poId: rows[0].id, poReference: '' };
+  }
+  return { poId: null, poReference: clean };
+};
+
+app.post('/api/supplier-invoices', requireAnyModule(['suppliers']), withTx(async (req, client) => {
+  const p = req.body || {};
+  const supplierId = nullableId(p.supplierId);
+  const supplierName = String(p.supplierName || '').trim();
+  if (!supplierId && !supplierName) {
+    throw Object.assign(new Error('Please select a supplier or enter a supplier name.'), { statusCode: 400 });
+  }
+  const { poId, poReference } = await resolvePoReference(client, p.poId !== undefined ? p.poId : p.poReference);
+  const cleanItems = normalizeSupplierInvoiceItems(p.items);
+  const invNum = await nextCode(client, 'SINV-2026-', 'supplier_invoices', 'invoice_number');
+  const status = ALLOWED_SUP_INV_STATUSES.has(p.status) ? p.status : 'Unpaid';
+  const gstRate = toNum(p.gstRate, 18);
+  const applyRoundOff = p.applyRoundOff !== false;
+  const taxable = cleanItems.reduce((sum, it) => sum + it.qty * it.rate, 0);
+  const exactTotal = taxable + Math.round((taxable * gstRate) / 100 * 100) / 100;
+  const grandTotal = applyRoundOff ? Math.round(exactTotal) : Math.round(exactTotal * 100) / 100;
+  const paidAmount = status === 'Paid' ? grandTotal : Math.max(0, Math.min(grandTotal, toNum(p.paidAmount, 0)));
+
+  const { rows } = await client.query(
+    `INSERT INTO supplier_invoices
+      (id, invoice_number, supplier_bill_no, date, due_date, po_id, po_reference, supplier_id, supplier_name, place_of_supply, gst_rate, apply_round_off, paid_amount, status, notes, items)
+     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
+    [
+      invNum,
+      String(p.supplierBillNo || '').trim(),
+      p.date || todayISO(),
+      String(p.dueDate || '').trim(),
+      poId,
+      poReference,
+      supplierId,
+      supplierName,
+      String(p.placeOfSupply || 'Gujarat').trim() || 'Gujarat',
+      gstRate,
+      applyRoundOff,
+      paidAmount,
+      status,
+      String(p.notes || '').trim(),
+      JSON.stringify(cleanItems)
+    ]
+  );
+  await writeAudit(client, 'Suppliers', 'Supplier Invoice Created', `Created ${invNum} (${cleanItems.length} items)`, p.actor);
+  return { item: mapSupplierInvoice(rows[0]) };
+}));
+
+app.put('/api/supplier-invoices/:id', requireAnyModule(['suppliers']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const p = req.body || {};
+  const existingRes = await client.query('SELECT * FROM supplier_invoices WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Supplier invoice not found'), { statusCode: 404 });
+
+  const supplierId = p.supplierId !== undefined ? nullableId(p.supplierId) : existing.supplier_id;
+  const supplierName = p.supplierName !== undefined ? String(p.supplierName || '').trim() : existing.supplier_name;
+  if (!supplierId && !supplierName) {
+    throw Object.assign(new Error('Please select a supplier or enter a supplier name.'), { statusCode: 400 });
+  }
+  const hasPoUpdate = p.poId !== undefined || p.poReference !== undefined;
+  const poResolved = hasPoUpdate
+    ? await resolvePoReference(client, p.poId !== undefined ? p.poId : p.poReference)
+    : { poId: existing.po_id, poReference: existing.po_reference || '' };
+  const cleanItems = normalizeSupplierInvoiceItems(p.items !== undefined ? p.items : existing.items);
+  const status = ALLOWED_SUP_INV_STATUSES.has(p.status) ? p.status : existing.status;
+  const gstRate = toNum(p.gstRate, Number(existing.gst_rate ?? 18));
+  const applyRoundOff = p.applyRoundOff !== undefined ? Boolean(p.applyRoundOff) : Boolean(existing.apply_round_off);
+  const taxable = cleanItems.reduce((sum, it) => sum + it.qty * it.rate, 0);
+  const exactTotal = taxable + Math.round((taxable * gstRate) / 100 * 100) / 100;
+  const grandTotal = applyRoundOff ? Math.round(exactTotal) : Math.round(exactTotal * 100) / 100;
+  const paidAmount = status === 'Paid' ? grandTotal : status === 'Unpaid' ? 0 : Math.max(0, Math.min(grandTotal, toNum(p.paidAmount, Number(existing.paid_amount || 0))));
+
+  const { rows } = await client.query(
+    `UPDATE supplier_invoices SET
+      supplier_bill_no = $1,
+      due_date = $2,
+      po_id = $3,
+      po_reference = $4,
+      supplier_id = $5,
+      supplier_name = $6,
+      place_of_supply = $7,
+      gst_rate = $8,
+      apply_round_off = $9,
+      paid_amount = $10,
+      status = $11,
+      notes = $12,
+      items = $13
+     WHERE id = $14 RETURNING *`,
+    [
+      p.supplierBillNo !== undefined ? String(p.supplierBillNo || '').trim() : existing.supplier_bill_no,
+      p.dueDate !== undefined ? String(p.dueDate || '').trim() : existing.due_date,
+      poResolved.poId,
+      poResolved.poReference,
+      supplierId,
+      supplierName,
+      p.placeOfSupply !== undefined ? String(p.placeOfSupply || 'Gujarat').trim() : existing.place_of_supply,
+      gstRate,
+      applyRoundOff,
+      paidAmount,
+      status,
+      p.notes !== undefined ? String(p.notes || '').trim() : existing.notes,
+      JSON.stringify(cleanItems),
+      id
+    ]
+  );
+  await writeAudit(client, 'Suppliers', 'Supplier Invoice Updated', `Updated ${existing.invoice_number}`, p.actor);
+  return { item: mapSupplierInvoice(rows[0]) };
+}));
+
+app.patch('/api/supplier-invoices/:id/status', requireAnyModule(['suppliers']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const { status, actor } = req.body || {};
+  if (!ALLOWED_SUP_INV_STATUSES.has(status)) {
+    throw Object.assign(new Error('Invalid invoice status.'), { statusCode: 400 });
+  }
+  const existingRes = await client.query('SELECT * FROM supplier_invoices WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Supplier invoice not found'), { statusCode: 404 });
+
+  const items = Array.isArray(existing.items) ? existing.items : [];
+  const taxable = items.reduce((sum, it) => sum + Number(it.qty || 0) * Number(it.rate || 0), 0);
+  const exactTotal = taxable + Math.round((taxable * Number(existing.gst_rate ?? 18)) / 100 * 100) / 100;
+  const grandTotal = existing.apply_round_off ? Math.round(exactTotal) : Math.round(exactTotal * 100) / 100;
+  const paidAmount = status === 'Paid' ? grandTotal : status === 'Unpaid' ? 0 : Number(existing.paid_amount || 0);
+
+  const { rows } = await client.query(
+    'UPDATE supplier_invoices SET status = $1, paid_amount = $2 WHERE id = $3 RETURNING *',
+    [status, paidAmount, id]
+  );
+  await writeAudit(client, 'Suppliers', 'Supplier Invoice Status', `${existing.invoice_number} marked ${status}`, actor);
+  return { item: mapSupplierInvoice(rows[0]) };
+}));
+
+app.delete('/api/supplier-invoices/:id', requireAnyModule(['suppliers']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const existingRes = await client.query('SELECT * FROM supplier_invoices WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Supplier invoice not found'), { statusCode: 404 });
+  await client.query('DELETE FROM supplier_invoices WHERE id = $1', [id]);
+  await writeAudit(client, 'Suppliers', 'Supplier Invoice Deleted', `Deleted ${existing.invoice_number}`, req.body?.actor);
+  return { ok: true, id };
+}));
+
 // Invoices & Payments
-app.post('/api/invoices', withTx(async (req, client) => {
+app.post('/api/invoices', requireAnyModule(['billing']), withTx(async (req, client) => {
   const p = req.body || {};
   const customerId = requireId(p.customerId, 'Customer');
   const custCheck = await client.query('SELECT id FROM customers WHERE id = $1', [customerId]);
@@ -1238,7 +2409,60 @@ app.post('/api/invoices', withTx(async (req, client) => {
   return { item: mapInvoice(rows[0]) };
 }));
 
-app.post('/api/payments', withTx(async (req, client) => {
+app.put('/api/invoices/:id', requireAnyModule(['billing']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const p = req.body || {};
+  const existingRes = await client.query('SELECT * FROM invoices WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Invoice not found'), { statusCode: 404 });
+
+  const customerId = requireId(p.customerId ?? existing.customer_id, 'Customer');
+  const custCheck = await client.query('SELECT id FROM customers WHERE id = $1', [customerId]);
+  if (!custCheck.rows[0]) throw Object.assign(new Error('Selected customer was not found.'), { statusCode: 404 });
+
+  const paidAmount = Number(existing.paid_amount || 0);
+  const grandTotal = toNum(p.grandTotal, 0);
+  let nextStatus = existing.status;
+  if (grandTotal > 0) {
+    nextStatus = paidAmount >= grandTotal ? 'Paid' : paidAmount > 0 ? 'Partial' : 'Unpaid';
+  }
+
+  const { rows } = await client.query(
+    `UPDATE invoices SET
+      doc_type = $1,
+      due_date = $2,
+      customer_id = $3,
+      job_id = $4,
+      reference_no = $5,
+      place_of_supply = $6,
+      description = $7,
+      quantity = $8,
+      rate = $9,
+      gst_rate = $10,
+      items = $11,
+      status = $12
+     WHERE id = $13 RETURNING *`,
+    [
+      p.docType || existing.doc_type,
+      p.dueDate ?? existing.due_date,
+      customerId,
+      p.jobId ?? existing.job_id,
+      p.referenceNo ?? existing.reference_no,
+      p.placeOfSupply ?? existing.place_of_supply,
+      p.description ?? existing.description,
+      toNum(p.quantity, Number(existing.quantity || 1)),
+      toNum(p.rate, Number(existing.rate || 0)),
+      toNum(p.gstRate, Number(existing.gst_rate || 18)),
+      JSON.stringify(Array.isArray(p.items) ? p.items : existing.items || []),
+      nextStatus,
+      id
+    ]
+  );
+  await writeAudit(client, 'Billing', 'Invoice Updated', `Updated ${rows[0].doc_type} ${rows[0].invoice_number}`, p.actor);
+  return { item: mapInvoice(rows[0]) };
+}));
+
+app.post('/api/payments', requireAnyModule(['billing']), withTx(async (req, client) => {
   const p = req.body || {};
   const invoiceId = requireId(p.invoiceId, 'Invoice');
   const invRes = await client.query('SELECT * FROM invoices WHERE id = $1', [invoiceId]);
@@ -1266,12 +2490,12 @@ app.post('/api/payments', withTx(async (req, client) => {
 }));
 
 // Expenses
-app.post('/api/expenses', withTx(async (req, client) => {
+app.post('/api/expenses', requireAnyModule(['expenses']), withTx(async (req, client) => {
   const p = req.body || {};
   const category = String(p.category || '').trim();
   if (!category) throw Object.assign(new Error('Expense category is required.'), { statusCode: 400 });
   const id = await nextCode(client, 'EXP-', 'expenses', 'id');
-  const amt = toNum(p.amount, 0);
+  const amt = requirePositiveNum(p.amount, 'Expense amount');
   const { rows } = await client.query(
     `INSERT INTO expenses (id, date, category, description, amount, vendor, job_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
@@ -1281,62 +2505,185 @@ app.post('/api/expenses', withTx(async (req, client) => {
   return { item: mapExpense(rows[0]) };
 }));
 
-// Testing & Commissioning
-app.post('/api/inspections', withTx(async (req, client) => {
-  const p = req.body || {};
-  const jobId = requireId(p.jobId, 'Project / Job');
-  const jobCheck = await client.query('SELECT id FROM jobs WHERE id = $1', [jobId]);
-  if (!jobCheck.rows[0]) throw Object.assign(new Error('Selected project / job was not found.'), { statusCode: 404 });
-
-  const id = await nextCode(client, 'TC-2026-', 'inspections', 'id');
-  const { rows } = await client.query(
-    `INSERT INTO inspections (id, job_id, drawing_revision, date, inspector, inspected_qty, accepted_qty, rejected_qty, rework_qty, status, parameters, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
-    [
-      id,
-      jobId,
-      p.drawingRevision || 'Rev A',
-      todayISO(),
-      p.inspector || 'Engineer',
-      toNum(p.inspectedQty, 0),
-      toNum(p.acceptedQty, 0),
-      toNum(p.rejectedQty, 0),
-      toNum(p.reworkQty, 0),
-      p.status || 'Passed',
-      JSON.stringify(Array.isArray(p.parameters) ? p.parameters : []),
-      p.notes || ''
-    ]
-  );
-  let updatedJob = null;
-  if (p.status === 'Passed') {
-    const jobRes = await client.query(
-      `UPDATE jobs SET status = 'Completed', actual_completion_date = CASE WHEN actual_completion_date = '' THEN $1 ELSE actual_completion_date END WHERE id = $2 RETURNING *`,
-      [todayISO(), jobId]
-    );
-    if (jobRes.rows[0]) updatedJob = mapJob(jobRes.rows[0]);
+function normalizeDispatchItems(rawItems) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return [];
+  const normalized = [];
+  for (let i = 0; i < rawItems.length; i++) {
+    const it = rawItems[i] || {};
+    const itemName = String(it.itemName || it.description || '').trim();
+    if (!itemName) {
+      throw Object.assign(new Error(`Item #${i + 1}: Material / Item name is required.`), { statusCode: 400 });
+    }
+    const qty = requirePositiveNum(it.qty ?? it.quantity, `Item #${i + 1} quantity`);
+    const rateNum = Number(it.rate || 0);
+    normalized.push({
+      materialId: String(it.materialId || '').trim(),
+      itemName,
+      size: String(it.size || '').trim(),
+      qty,
+      unit: String(it.unit || 'NOS').trim() || 'NOS',
+      rate: Number.isFinite(rateNum) && rateNum >= 0 ? rateNum : 0
+    });
   }
-  await writeAudit(client, 'Testing & Commissioning', 'Report Logged', `${id} for ${jobId}: ${p.status}`, p.actor);
-  return { item: mapInspection(rows[0]), updatedJob };
-}));
+  return normalized;
+}
 
 // Dispatch
-app.post('/api/dispatches', withTx(async (req, client) => {
-  const p = req.body || {};
-  const jobId = requireId(p.jobId, 'Project / Job');
-  const existingJob = await client.query('SELECT id, customer_id FROM jobs WHERE id = $1', [jobId]);
-  if (!existingJob.rows[0]) throw Object.assign(new Error('Selected project / job was not found.'), { statusCode: 404 });
+app.post('/api/dispatches/parse-pdf', requireAnyModule(['dispatch']), async (req, res) => {
+  try {
+    const base64Raw = String(req.body?.base64 || '').trim();
+    if (!base64Raw) {
+      return res.status(400).json({ error: 'PDF file payload is required.' });
+    }
+    const cleanB64 = base64Raw.includes(',') ? base64Raw.split(',').pop() : base64Raw;
+    const buffer = Buffer.from(cleanB64, 'base64');
+    if (buffer.length > 7 * 1024 * 1024) {
+      return res.status(413).json({ error: 'PDF file size exceeds 7 MB limit.' });
+    }
+    const parsed = await parsePdfDispatchItems(buffer);
+    return res.json({
+      success: true,
+      fileName: String(req.body?.fileName || 'uploaded.pdf'),
+      pageCount: parsed.pageCount,
+      items: parsed.items
+    });
+  } catch (err) {
+    const status = err?.statusCode || 500;
+    return res.status(status).json({ error: err?.message || 'Failed to parse PDF items.' });
+  }
+});
 
-  const customerId = nullableId(p.customerId) || existingJob.rows[0].customer_id || null;
+app.post('/api/dispatches', requireAnyModule(['dispatch']), withTx(async (req, client) => {
+  const p = req.body || {};
+  const jobInput = requireId(p.jobId, 'Project / Job');
+  const cleanItems = normalizeDispatchItems(p.items);
+  const dispatchQty =
+    cleanItems.length > 0
+      ? cleanItems.reduce((sum, it) => sum + it.qty, 0)
+      : requirePositiveNum(p.dispatchQty, 'Dispatch quantity');
+  const existingJobRes = await client.query(
+    'SELECT id, customer_id FROM jobs WHERE id = $1 OR job_number = $1',
+    [jobInput]
+  );
+  const matchedJob = existingJobRes.rows[0] || null;
+  const linkedJobId = matchedJob ? matchedJob.id : null;
+  const jobReference = matchedJob ? '' : jobInput;
+
+  const customerId = nullableId(p.customerId) || matchedJob?.customer_id || null;
+  const customerName = String(p.customerName || '').trim();
   const dispatchNumber = await nextCode(client, 'DC-2026-', 'dispatches', 'dispatch_number');
   const challanNumber = await nextCode(client, 'CHLN-2026-', 'dispatches', 'challan_number');
   const { rows } = await client.query(
-    `INSERT INTO dispatches (id, dispatch_number, challan_number, date, job_id, customer_id, dispatch_qty, transporter, vehicle_number, eway_bill_number, notes)
-     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
-    [dispatchNumber, challanNumber, todayISO(), jobId, customerId, toNum(p.dispatchQty, 0), p.transporter || '', p.vehicleNumber || '', p.ewayBillNumber || '', p.notes || '']
+    `INSERT INTO dispatches (id, dispatch_number, challan_number, date, job_id, job_reference, customer_id, customer_name, dispatch_qty, transporter, vehicle_number, eway_bill_number, notes, items)
+     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+    [
+      dispatchNumber,
+      challanNumber,
+      todayISO(),
+      linkedJobId,
+      jobReference,
+      customerId,
+      customerName,
+      dispatchQty,
+      p.transporter || '',
+      p.vehicleNumber || '',
+      p.ewayBillNumber || '',
+      p.notes || '',
+      JSON.stringify(cleanItems)
+    ]
   );
-  const jobRes = await client.query(`UPDATE jobs SET status = 'Dispatched' WHERE id = $1 RETURNING *`, [jobId]);
-  await writeAudit(client, 'Dispatch', 'Dispatched', `${dispatchNumber} for ${jobId}`, p.actor);
-  return { item: mapDispatch(rows[0]), updatedJob: jobRes.rows[0] ? mapJob(jobRes.rows[0]) : null };
+  let updatedJob = null;
+  if (linkedJobId) {
+    const jobRes = await client.query(`UPDATE jobs SET status = 'Dispatched' WHERE id = $1 RETURNING *`, [linkedJobId]);
+    if (jobRes.rows[0]) updatedJob = mapJob(jobRes.rows[0]);
+  }
+  await writeAudit(
+    client,
+    'Dispatch',
+    'Dispatched',
+    `${dispatchNumber} for ${jobInput}${cleanItems.length > 0 ? ` (${cleanItems.length} item lines)` : ''}`,
+    p.actor
+  );
+  return { item: mapDispatch(rows[0]), updatedJob };
+}));
+
+app.put('/api/dispatches/:id', requireAnyModule(['dispatch']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const p = req.body || {};
+  const existingRes = await client.query('SELECT * FROM dispatches WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Dispatch / challan not found'), { statusCode: 404 });
+
+  const jobInput = requireId(p.jobId ?? existing.job_id ?? existing.job_reference, 'Project / Job');
+  const nextItems = p.items !== undefined ? normalizeDispatchItems(p.items) : Array.isArray(existing.items) ? existing.items : [];
+  const dispatchQty =
+    nextItems.length > 0
+      ? nextItems.reduce((sum, it) => sum + Number(it.qty || 0), 0)
+      : p.dispatchQty !== undefined
+      ? requirePositiveNum(p.dispatchQty, 'Dispatch quantity')
+      : Number(existing.dispatch_qty || 0);
+  const existingJobRes = await client.query(
+    'SELECT id, customer_id FROM jobs WHERE id = $1 OR job_number = $1',
+    [jobInput]
+  );
+  const matchedJob = existingJobRes.rows[0] || null;
+  const linkedJobId = matchedJob ? matchedJob.id : null;
+  const jobReference = matchedJob ? '' : jobInput;
+
+  const customerId = nullableId(p.customerId) || matchedJob?.customer_id || null;
+  const customerName = String(p.customerName ?? '').trim();
+
+  const { rows } = await client.query(
+    `UPDATE dispatches SET
+      job_id = $1,
+      job_reference = $2,
+      customer_id = $3,
+      customer_name = $4,
+      dispatch_qty = $5,
+      transporter = $6,
+      vehicle_number = $7,
+      eway_bill_number = $8,
+      notes = $9,
+      items = $10
+     WHERE id = $11 RETURNING *`,
+    [
+      linkedJobId,
+      jobReference,
+      customerId,
+      customerName,
+      dispatchQty,
+      p.transporter ?? existing.transporter ?? '',
+      p.vehicleNumber ?? existing.vehicle_number ?? '',
+      p.ewayBillNumber ?? existing.eway_bill_number ?? '',
+      p.notes ?? existing.notes ?? '',
+      JSON.stringify(nextItems),
+      id
+    ]
+  );
+  let updatedJob = null;
+  if (linkedJobId) {
+    const jobRes = await client.query(`UPDATE jobs SET status = 'Dispatched' WHERE id = $1 RETURNING *`, [linkedJobId]);
+    if (jobRes.rows[0]) updatedJob = mapJob(jobRes.rows[0]);
+  }
+  await writeAudit(client, 'Dispatch', 'Challan Updated', `Updated ${existing.challan_number || id} (${jobInput})`, p.actor);
+  return { item: mapDispatch(rows[0]), updatedJob };
+}));
+
+app.delete('/api/dispatches/:id', requireAnyModule(['dispatch']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const existingRes = await client.query('SELECT * FROM dispatches WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Dispatch / challan not found'), { statusCode: 404 });
+
+  await client.query('DELETE FROM dispatches WHERE id = $1', [id]);
+  await writeAudit(
+    client,
+    'Dispatch',
+    'Challan Deleted',
+    `Deleted ${existing.challan_number || id} (${existing.dispatch_number || ''})`,
+    req.body?.actor
+  );
+  return { ok: true, id };
 }));
 
 function parseKeepAliveIntervalMs(raw) {

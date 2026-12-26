@@ -2,7 +2,16 @@ import React, { useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
-import { formatDate, formatINR, getStatusBadgeClass } from '../utils/formatters';
+import { GstLookupField } from '../components/GstLookupField';
+import { GstComparisonModal } from '../components/GstComparisonModal';
+import {
+  formatDate,
+  formatINR,
+  getStatusBadgeClass,
+  normalizeGstinInput,
+  sanitizePhoneInput,
+  validateGstinFormat
+} from '../utils/formatters';
 
 const EMPTY_FORM = {
   companyName: '',
@@ -13,7 +22,16 @@ const EMPTY_FORM = {
   address: '',
   gstNumber: '',
   state: 'Gujarat',
-  notes: ''
+  notes: '',
+  legalName: '',
+  tradeName: '',
+  registrationStatus: '',
+  registrationType: '',
+  registrationDate: '',
+  businessAddress: '',
+  stateCode: '',
+  lastGstVerifiedAt: '',
+  gstDetails: {}
 };
 
 export function CustomersPage({ onCreateJobForCustomer }) {
@@ -22,6 +40,8 @@ export function CustomersPage({ onCreateJobForCustomer }) {
     addCustomer,
     updateCustomer,
     toggleCustomerStatus,
+    verifyGstin,
+    addToast,
     jobs,
     payments,
     computed
@@ -34,6 +54,8 @@ export function CustomersPage({ onCreateJobForCustomer }) {
   const [editingCustomer, setEditingCustomer] = useState(null);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [fetchingSearchGst, setFetchingSearchGst] = useState(false);
+  const [gstCompareData, setGstCompareData] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
 
   const customerMetrics = useMemo(() => {
@@ -73,9 +95,9 @@ export function CustomersPage({ onCreateJobForCustomer }) {
     });
   }, [customers, search, stateFilter, statusFilter]);
 
-  const openAdd = () => {
+  const openAdd = (prefill = {}) => {
     setEditingCustomer(null);
-    setForm(EMPTY_FORM);
+    setForm({ ...EMPTY_FORM, ...prefill });
     setShowFormModal(true);
   };
 
@@ -90,9 +112,108 @@ export function CustomersPage({ onCreateJobForCustomer }) {
       address: cust.address,
       gstNumber: cust.gstNumber,
       state: cust.state,
-      notes: cust.notes || ''
+      notes: cust.notes || '',
+      legalName: cust.legalName || '',
+      tradeName: cust.tradeName || '',
+      registrationStatus: cust.registrationStatus || '',
+      registrationType: cust.registrationType || '',
+      registrationDate: cust.registrationDate || '',
+      businessAddress: cust.businessAddress || cust.address || '',
+      stateCode: cust.stateCode || '',
+      lastGstVerifiedAt: cust.lastGstVerifiedAt || '',
+      gstDetails: cust.gstDetails || {}
     });
     setShowFormModal(true);
+  };
+
+  const searchGstinCheck = useMemo(() => validateGstinFormat(search), [search]);
+  const existsBySearchGstin = useMemo(() => {
+    if (!searchGstinCheck.valid) return false;
+    return customers.some((c) => normalizeGstinInput(c.gstNumber) === searchGstinCheck.gstin);
+  }, [customers, searchGstinCheck]);
+
+  const applyGstDataToForm = (gstData, currentForm) => ({
+    ...currentForm,
+    gstNumber: gstData.gstin || currentForm.gstNumber,
+    companyName: currentForm.companyName.trim() ? currentForm.companyName : gstData.legalName || gstData.tradeName || '',
+    address: currentForm.address.trim() ? currentForm.address : gstData.registeredAddress || '',
+    state: currentForm.state.trim() && currentForm.state !== 'Gujarat'
+      ? currentForm.state
+      : gstData.stateName || currentForm.state,
+    legalName: gstData.legalName || '',
+    tradeName: gstData.tradeName || '',
+    registrationStatus: gstData.registrationStatus || '',
+    registrationType: gstData.registrationType || gstData.taxpayerType || '',
+    registrationDate: gstData.registrationDate || '',
+    businessAddress: gstData.registeredAddress || '',
+    stateCode: gstData.stateCode || '',
+    lastGstVerifiedAt: gstData.verifiedAt || new Date().toISOString(),
+    gstDetails: gstData
+  });
+
+  const handleGstFetchedInModal = (res) => {
+    const gstData = res?.data;
+    if (!gstData) return;
+    if (res.warning) {
+      addToast(res.warning, 'warning');
+    } else {
+      addToast(
+        `${res.cached ? 'Loaded cached' : 'Verified'} GSTIN ${gstData.gstin} (${gstData.registrationStatus || 'Active'})`,
+        'success'
+      );
+    }
+
+    const hasConflictingExisting =
+      Boolean(editingCustomer) ||
+      (form.companyName.trim() &&
+        gstData.legalName &&
+        form.companyName.trim().toLowerCase() !== gstData.legalName.trim().toLowerCase()) ||
+      (form.address.trim() &&
+        gstData.registeredAddress &&
+        form.address.trim().toLowerCase() !== gstData.registeredAddress.trim().toLowerCase());
+
+    if (hasConflictingExisting) {
+      setGstCompareData(gstData);
+    } else {
+      setForm((prev) => applyGstDataToForm(gstData, prev));
+    }
+  };
+
+  const handleSearchBarGstFetch = async () => {
+    if (!searchGstinCheck.valid || fetchingSearchGst) return;
+    setFetchingSearchGst(true);
+    try {
+      const res = await verifyGstin(searchGstinCheck.gstin);
+      const gstData = res?.data;
+      if (!gstData) return;
+      if (res.warning) {
+        addToast(res.warning, 'warning');
+      } else {
+        addToast(
+          `${res.cached ? 'Loaded cached' : 'Verified'} GSTIN ${gstData.gstin} — review details and click Create Customer.`,
+          'success'
+        );
+      }
+      openAdd({
+        companyName: gstData.legalName || gstData.tradeName || '',
+        gstNumber: gstData.gstin,
+        state: gstData.stateName || 'Gujarat',
+        address: gstData.registeredAddress || '',
+        legalName: gstData.legalName || '',
+        tradeName: gstData.tradeName || '',
+        registrationStatus: gstData.registrationStatus || '',
+        registrationType: gstData.registrationType || gstData.taxpayerType || '',
+        registrationDate: gstData.registrationDate || '',
+        businessAddress: gstData.registeredAddress || '',
+        stateCode: gstData.stateCode || '',
+        lastGstVerifiedAt: gstData.verifiedAt || new Date().toISOString(),
+        gstDetails: gstData
+      });
+    } catch (err) {
+      addToast(err?.message || 'Unable to fetch GST details from portal.', 'error');
+    } finally {
+      setFetchingSearchGst(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -119,7 +240,7 @@ export function CustomersPage({ onCreateJobForCustomer }) {
           </p>
         </div>
         <div className="page-actions">
-          <button type="button" className="btn btn-primary" onClick={openAdd}>
+          <button type="button" className="btn btn-primary" onClick={() => openAdd()}>
             <Icon name="plus" size={16} /> Add New Customer
           </button>
         </div>
@@ -130,7 +251,7 @@ export function CustomersPage({ onCreateJobForCustomer }) {
           <input
             type="text"
             className="input"
-            style={{ minWidth: 260, flex: 1 }}
+            style={{ flex: 1 }}
             placeholder="Search company, code, contact, mobile or GSTIN..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -174,7 +295,7 @@ export function CustomersPage({ onCreateJobForCustomer }) {
                     <td>
                       <div style={{ fontWeight: 600 }}>{c.companyName}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                        {c.contactPerson} · {c.mobile}
+                        {[c.contactPerson, c.mobile].filter(Boolean).join(' · ') || '—'}
                       </div>
                     </td>
                     <td>
@@ -220,7 +341,32 @@ export function CustomersPage({ onCreateJobForCustomer }) {
               {filtered.length === 0 && (
                 <tr>
                   <td colSpan={8} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
-                    No customers match your search.
+                    {searchGstinCheck.valid && !existsBySearchGstin ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                        <div>
+                          GSTIN <strong className="mono" style={{ color: 'var(--text-primary)' }}>{searchGstinCheck.gstin}</strong> is not present in the database.
+                        </div>
+                        <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={fetchingSearchGst}
+                            onClick={handleSearchBarGstFetch}
+                          >
+                            {fetchingSearchGst ? 'Fetching GST Details...' : 'Fetch GST Details & Create Customer'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => openAdd({ gstNumber: searchGstinCheck.gstin })}
+                          >
+                            Add Manually with this GSTIN
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      'No customers match your search.'
+                    )}
                   </td>
                 </tr>
               )}
@@ -257,29 +403,39 @@ export function CustomersPage({ onCreateJobForCustomer }) {
               />
             </div>
             <div className="form-group">
-              <label className="form-label">Contact Person *</label>
+              <label className="form-label">Contact Person</label>
               <input
                 className="input"
-                required
                 value={form.contactPerson}
                 onChange={(e) => setForm({ ...form, contactPerson: e.target.value })}
               />
             </div>
             <div className="form-group">
-              <label className="form-label">Mobile Number *</label>
+              <label className="form-label">Mobile Number</label>
               <input
+                type="tel"
+                inputMode="numeric"
+                pattern="\d{10}"
+                maxLength={10}
+                title="Enter a 10-digit mobile number"
+                placeholder="10-digit number"
                 className="input"
-                required
                 value={form.mobile}
-                onChange={(e) => setForm({ ...form, mobile: e.target.value })}
+                onChange={(e) => setForm({ ...form, mobile: sanitizePhoneInput(e.target.value) })}
               />
             </div>
             <div className="form-group">
               <label className="form-label">WhatsApp Number</label>
               <input
+                type="tel"
+                inputMode="numeric"
+                pattern="\d{10}"
+                maxLength={10}
+                title="Enter a 10-digit WhatsApp number"
+                placeholder="10-digit number"
                 className="input"
                 value={form.whatsapp}
-                onChange={(e) => setForm({ ...form, whatsapp: e.target.value })}
+                onChange={(e) => setForm({ ...form, whatsapp: sanitizePhoneInput(e.target.value) })}
               />
             </div>
             <div className="form-group">
@@ -291,21 +447,24 @@ export function CustomersPage({ onCreateJobForCustomer }) {
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
               />
             </div>
-            <div className="form-group">
-              <label className="form-label">GST Number *</label>
-              <input
-                className="input mono"
-                required
-                value={form.gstNumber}
-                onChange={(e) => setForm({ ...form, gstNumber: e.target.value.toUpperCase() })}
-                placeholder="24AAKCV1779Q1ZG"
+            <div className="form-group full">
+              <GstLookupField
+                label="GST Number"
+                gstin={form.gstNumber}
+                onGstinChange={(val) => setForm((prev) => ({ ...prev, gstNumber: val }))}
+                onVerify={verifyGstin}
+                verifiedRecord={form.gstDetails?.gstin ? form.gstDetails : null}
+                lastVerifiedAt={form.lastGstVerifiedAt}
+                registrationStatus={form.registrationStatus}
+                registrationType={form.registrationType}
+                onResultFetched={handleGstFetchedInModal}
+                onOpenComparison={(data) => setGstCompareData(data)}
               />
             </div>
             <div className="form-group">
-              <label className="form-label">State *</label>
+              <label className="form-label">State</label>
               <input
                 className="input"
-                required
                 value={form.state}
                 onChange={(e) => setForm({ ...form, state: e.target.value })}
               />
@@ -391,12 +550,30 @@ export function CustomersPage({ onCreateJobForCustomer }) {
 
                 <div className="card" style={{ padding: 14 }}>
                   <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
-                    <div><strong>Contact:</strong> {selectedCustomer.contactPerson} ({selectedCustomer.mobile})</div>
+                    <div>
+                      <strong>Contact:</strong>{' '}
+                      {selectedCustomer.contactPerson || selectedCustomer.mobile
+                        ? [selectedCustomer.contactPerson, selectedCustomer.mobile ? `(${selectedCustomer.mobile})` : '']
+                            .filter(Boolean)
+                            .join(' ')
+                        : '—'}
+                    </div>
                     <div><strong>WhatsApp:</strong> {selectedCustomer.whatsapp || '—'}</div>
                     <div><strong>Email:</strong> {selectedCustomer.email || '—'}</div>
-                    <div><strong>GSTIN:</strong> <span className="mono">{selectedCustomer.gstNumber}</span></div>
-                    <div><strong>State:</strong> {selectedCustomer.state}</div>
-                    <div><strong>Address:</strong> {selectedCustomer.address}</div>
+                    <div><strong>GSTIN:</strong> <span className="mono">{selectedCustomer.gstNumber || '—'}</span></div>
+                    <div><strong>State:</strong> {selectedCustomer.state || '—'}</div>
+                    <div><strong>Address:</strong> {selectedCustomer.address || '—'}</div>
+                    {selectedCustomer.legalName && <div><strong>Legal Name:</strong> {selectedCustomer.legalName}</div>}
+                    {selectedCustomer.tradeName && <div><strong>Trade Name:</strong> {selectedCustomer.tradeName}</div>}
+                    {selectedCustomer.registrationStatus && (
+                      <div>
+                        <strong>GST Status:</strong> {selectedCustomer.registrationStatus}
+                        {selectedCustomer.registrationType ? ` (${selectedCustomer.registrationType})` : ''}
+                      </div>
+                    )}
+                    {selectedCustomer.lastGstVerifiedAt && (
+                      <div><strong>GST Verified:</strong> {formatDate(selectedCustomer.lastGstVerifiedAt.slice(0, 10))}</div>
+                    )}
                   </div>
                   {selectedCustomer.notes && (
                     <div style={{ marginTop: 8, fontSize: 12.5, color: 'var(--text-muted)' }}>
@@ -490,6 +667,19 @@ export function CustomersPage({ onCreateJobForCustomer }) {
           })()}
         </Modal>
       )}
+
+      <GstComparisonModal
+        isOpen={Boolean(gstCompareData)}
+        entityType="customer"
+        existingData={form}
+        gstData={gstCompareData}
+        onClose={() => setGstCompareData(null)}
+        onApply={(patch) => {
+          setForm((prev) => ({ ...prev, ...patch }));
+          setGstCompareData(null);
+          addToast('Applied selected GST portal details to form. Review and save to persist.', 'success');
+        }}
+      />
     </div>
   );
 }

@@ -43,3 +43,22 @@ A full-stack **React + Vite** frontend and **Node.js + Express + PostgreSQL** ba
 ### Keeping Free Render + Free Supabase Active
 - **Prevent Supabase 7-day pause:** Add GitHub Repository Secrets (`Settings → Secrets and variables → Actions`) for `API_HEALTH_URL` (e.g. `https://your-api.onrender.com/api/health`) and/or `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`. The included [keep-alive workflow](.github/workflows/keep-alive.yml) runs every 2 days and executes a lightweight table query (`roles`).
 - **Prevent Render 15-minute sleep (optional):** Set up a free external monitor (such as UptimeRobot or cron-job.org) to hit `GET https://your-api.onrender.com/api/health` every 5–10 minutes. An in-process `setInterval` alone cannot wake a free container after Render suspends it.
+
+## GSTIN Verification Integration (`gstinapi.in`)
+- **Backend Environment (`backend/.env`):**
+  ```env
+  GST_API_BASE_URL=https://www.gstinapi.in
+  GST_API_KEY=your_gstinapi_key
+  GST_API_SECRET=
+  GST_CACHE_TTL_HOURS=168
+  ```
+- **API Endpoint:** `GET /api/gst/verify/:gstin` (add `?refresh=true` to bypass PostgreSQL `gst_cache` and force a live re-verification).
+- **Features:**
+  - Customer search bar auto-detects valid 15-character GSTINs not yet in the database and offers **Fetch GST Details & Create Customer**.
+  - Customer & Supplier Master forms include **Fetch GST Details**, **Re-verify**, status badges, and a Tally-style 2-column comparison modal (**Update Selected Fields** / **Update All Fields** / **Cancel**) so existing records are never overwritten without confirmation.
+- **Automated Tests (mocked provider responses):**
+  ```bash
+  cd backend
+  npm test
+  ```
+- **Live Sandbox Test GSTIN:** `00AAAAA0000A1ZT` (per `gstinapi.in` documentation).

@@ -13,7 +13,6 @@ import { ToolingPage } from './pages/ToolingPage';
 import { SuppliersPage } from './pages/SuppliersPage';
 import { BillingPage } from './pages/BillingPage';
 import { ExpensesPage } from './pages/ExpensesPage';
-import { QualityPage } from './pages/QualityPage';
 import { DispatchPage } from './pages/DispatchPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { UsersPage } from './pages/UsersPage';
@@ -82,8 +81,6 @@ function ErpRouter() {
         return <BillingPage />;
       case 'expenses':
         return <ExpensesPage />;
-      case 'quality':
-        return <QualityPage />;
       case 'dispatch':
         return <DispatchPage />;
       case 'reports':

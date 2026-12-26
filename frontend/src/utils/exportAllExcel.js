@@ -40,7 +40,6 @@ export function exportAllErpToExcel(erp) {
     tooling = [],
     toolingLogs = [],
     purchaseOrders = [],
-    inspections = [],
     dispatches = [],
     auditLogs = []
   } = erp;
@@ -323,33 +322,27 @@ export function exportAllErpToExcel(erp) {
     makeSheet(
       'Purchase Orders',
       ['PO #', 'Date', 'Supplier', 'Item Name', 'Quantity', 'Unit Price (INR)', 'Total Value (INR)', 'Status'],
-      purchaseOrders.map((po) => [
-        po.poNumber || po.id,
-        po.date,
-        supplierMap.get(po.supplierId) || po.supplierId || '',
-        po.itemName,
-        Number(po.quantity || 0),
-        Number(po.unitPrice || 0),
-        Number(po.quantity || 0) * Number(po.unitPrice || 0),
-        po.status
-      ])
-    ),
-    makeSheet(
-      'Inspections',
-      ['Inspection ID', 'Job #', 'Revision', 'Date', 'Inspector', 'Inspected Qty', 'Accepted Qty', 'Rejected Qty', 'Rework Qty', 'Status', 'Notes'],
-      inspections.map((ins) => [
-        ins.id,
-        jobMap.get(ins.jobId) || ins.jobId || '',
-        ins.drawingRevision,
-        ins.date,
-        ins.inspector,
-        Number(ins.inspectedQty || 0),
-        Number(ins.acceptedQty || 0),
-        Number(ins.rejectedQty || 0),
-        Number(ins.reworkQty || 0),
-        ins.status,
-        ins.notes
-      ])
+      purchaseOrders.map((po) => {
+        const itemsList = Array.isArray(po.items) && po.items.length > 0
+          ? po.items
+          : [{ itemName: po.itemName, quantity: po.quantity, unitPrice: po.unitPrice }];
+        const totalQty = itemsList.reduce((s, it) => s + Number(it.quantity || 0), 0);
+        const totalVal = itemsList.reduce((s, it) => s + Number(it.quantity || 0) * Number(it.unitPrice || 0), 0);
+        const avgRate = totalQty > 0 ? Math.round((totalVal / totalQty) * 100) / 100 : 0;
+        const itemLabel = itemsList.length > 1
+          ? itemsList.map((it) => `${it.itemName} (${it.quantity})`).join(', ')
+          : itemsList[0]?.itemName || po.itemName;
+        return [
+          po.poNumber || po.id,
+          po.date,
+          supplierMap.get(po.supplierId) || po.supplierName || po.supplierId || '',
+          itemLabel,
+          totalQty,
+          avgRate,
+          totalVal,
+          po.status
+        ];
+      })
     ),
     makeSheet(
       'Dispatches',

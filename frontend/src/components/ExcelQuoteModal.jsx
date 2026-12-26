@@ -3,7 +3,7 @@ import { useErp } from '../context/ErpContext';
 import { Icon } from './Icons';
 import { Modal } from './Modal';
 import { detectBoqMapping, exportQuotedExcel, parseExcelFile } from '../utils/excelBoq';
-import { COMPANY_INFO, computeGstSplit, formatINRDecimal, HVAC_BUSINESS_LINES } from '../utils/formatters';
+import { COMPANY_INFO, computeGstSplit, formatINRDecimal, HVAC_BUSINESS_LINES, sanitizePhoneInput } from '../utils/formatters';
 
 function toNum(v) {
   const n = parseFloat(String(v ?? '').replace(/,/g, '').trim());
@@ -352,7 +352,17 @@ export function ExcelQuoteModal({ onClose, onSaved }) {
               <div className="form-grid-3">
                 <input className="input" required placeholder="Customer Company Name *" value={quickCust.companyName} onChange={(e) => setQuickCust({ ...quickCust, companyName: e.target.value })} />
                 <input className="input" placeholder="Contact Person" value={quickCust.contactPerson} onChange={(e) => setQuickCust({ ...quickCust, contactPerson: e.target.value })} />
-                <input className="input" placeholder="Mobile" value={quickCust.mobile} onChange={(e) => setQuickCust({ ...quickCust, mobile: e.target.value })} />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  pattern="\d{10}"
+                  maxLength={10}
+                  title="Enter a 10-digit mobile number"
+                  className="input"
+                  placeholder="Mobile (10 digits)"
+                  value={quickCust.mobile}
+                  onChange={(e) => setQuickCust({ ...quickCust, mobile: sanitizePhoneInput(e.target.value) })}
+                />
                 <input className="input mono" placeholder="GSTIN" value={quickCust.gstNumber} onChange={(e) => setQuickCust({ ...quickCust, gstNumber: e.target.value.toUpperCase() })} />
                 <input className="input" placeholder="State (e.g. Gujarat)" value={quickCust.state} onChange={(e) => setQuickCust({ ...quickCust, state: e.target.value })} />
                 <input className="input" required placeholder="Quote / BOQ Title *" value={meta.partName} onChange={(e) => setMeta({ ...meta, partName: e.target.value })} />

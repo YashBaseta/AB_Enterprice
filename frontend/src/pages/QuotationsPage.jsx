@@ -3,6 +3,7 @@ import { useErp, getQuotationGross } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { BrandLogo } from '../components/BrandLogo';
+import { ComboInput } from '../components/ComboInput';
 import { ExcelQuoteModal } from '../components/ExcelQuoteModal';
 import {
   COMPANY_INFO,
@@ -11,11 +12,11 @@ import {
   formatINR,
   formatINRDecimal,
   getStatusBadgeClass,
-  HVAC_BUSINESS_LINES
+  HVAC_BUSINESS_LINES,
+  sanitizePhoneInput
 } from '../utils/formatters';
+import { buildQuotationShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
 
-const BOQ_SECTIONS = ['HIGH SIDE', 'LOW SIDE', 'EQUIPMENT', 'AMC', 'TRADING'];
-const BOQ_UNITS = ['NOS', 'RMT', 'LOT', 'SET'];
 const TRADING_BUSINESS_LINE = 'HVAC & Material Trading';
 
 const EMPTY_LINE = {
@@ -55,6 +56,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
   const [showExcelModal, setShowExcelModal] = useState(false);
   const [previewQtn, setPreviewQtn] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState(null);
 
   const activeCustomers = useMemo(() => customers.filter((c) => c.status === 'Active'), [customers]);
 
@@ -96,11 +98,11 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
     const normalizedItems =
       Array.isArray(qtn.items) && qtn.items.length > 0
         ? qtn.items.map((it) => ({
-            section: it.section || 'HIGH SIDE',
+            section: it.section ?? 'HIGH SIDE',
             description: it.description || '',
             size: it.size || '',
             qty: Number(it.qty || 1),
-            unit: it.unit || 'NOS',
+            unit: it.unit ?? 'NOS',
             supplyRate: Number(it.supplyRate ?? it.rate ?? 0),
             instaRate: Number(it.instaRate || 0)
           }))
@@ -160,8 +162,8 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
     });
   }, [quotations, customers, search, statusFilter]);
 
-  const calcTotals = (qtn, fallbackState = 'Gujarat') => {
-    const cust = customers.find((c) => c.id === qtn.customerId);
+  const calcTotals = (qtn, fallbackState = 'Gujarat', forceFallbackState = false) => {
+    const cust = forceFallbackState ? null : customers.find((c) => c.id === qtn.customerId);
     const gross = getQuotationGross(qtn);
     const discount = Math.round((gross * Number(qtn.discountPercent || 0)) / 100);
     const taxable = gross - discount;
@@ -245,7 +247,9 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
 
       const cleanedItems = form.items.map((it) => ({
         ...it,
+        section: String(it.section ?? '').trim(),
         description: it.description || (allowIncomplete ? 'Draft Line Item' : ''),
+        unit: String(it.unit ?? '').trim(),
         qty: Number(it.qty || 1),
         supplyRate: Number(it.supplyRate || 0),
         instaRate: Number(it.instaRate || 0)
@@ -255,6 +259,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
 
       const payload = {
         ...form,
+        businessLine: String(form.businessLine || '').trim() || HVAC_BUSINESS_LINES[1],
         customerId: targetCustomerId || '',
         partName: form.partName.trim() || (allowIncomplete ? 'Untitled Draft Quotation' : ''),
         status: targetStatus,
@@ -262,7 +267,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
         quantity: totalLineQty || 1,
         rate: totalGross,
         discountPercent: Number(form.discountPercent),
-        gstRate: Number(form.gstRate)
+        gstRate: form.gstRate === '' ? 18 : Number(form.gstRate)
       };
 
       const saved = editingQtnId
@@ -285,7 +290,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
     saveQuotation(form.status || 'Sent', false);
   };
 
-  const formCalc = calcTotals(form, showQuickCust ? quickCust.state || 'Gujarat' : 'Gujarat');
+  const formCalc = calcTotals(form, showQuickCust ? quickCust.state || 'Gujarat' : 'Gujarat', showQuickCust);
 
   const groupedPreviewSections = useMemo(() => {
     if (!previewQtn) return [];
@@ -328,8 +333,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
         <div className="page-actions">
           <button
             type="button"
-            className="btn btn-secondary"
-            style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+            className="btn btn-outline-accent"
             onClick={() => setShowExcelModal(true)}
           >
             <Icon name="download" size={16} /> Upload Excel Quote
@@ -339,7 +343,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
             className="btn btn-primary"
             onClick={openCreateModal}
           >
-            <Icon name="plus" size={16} /> + Manual Quotation
+            <Icon name="plus" size={16} /> Manual Quotation
           </button>
         </div>
       </div>
@@ -420,7 +424,16 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
-                            onClick={() => updateQuotationStatus(qtn.id, 'Sent')}
+                            disabled={busyId === qtn.id}
+                            onClick={async () => {
+                              if (busyId === qtn.id) return;
+                              setBusyId(qtn.id);
+                              try {
+                                await updateQuotationStatus(qtn.id, 'Sent');
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
                           >
                             Mark Sent
                           </button>
@@ -429,7 +442,16 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                           <button
                             type="button"
                             className="btn btn-success btn-sm"
-                            onClick={() => updateQuotationStatus(qtn.id, 'Approved')}
+                            disabled={busyId === qtn.id}
+                            onClick={async () => {
+                              if (busyId === qtn.id) return;
+                              setBusyId(qtn.id);
+                              try {
+                                await updateQuotationStatus(qtn.id, 'Approved');
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
                           >
                             Approve
                           </button>
@@ -438,9 +460,16 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
+                            disabled={busyId === qtn.id}
                             onClick={async () => {
-                              const job = await convertQuotationToJob(qtn.id);
-                              if (job) setActivePage('jobs');
+                              if (busyId === qtn.id) return;
+                              setBusyId(qtn.id);
+                              try {
+                                const job = await convertQuotationToJob(qtn.id);
+                                if (job) setActivePage('jobs');
+                              } finally {
+                                setBusyId(null);
+                              }
                             }}
                           >
                             Convert → Project
@@ -528,7 +557,17 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                 <div className="form-grid-3">
                   <input className="input" required placeholder="Company Name *" value={quickCust.companyName} onChange={(e) => setQuickCust({ ...quickCust, companyName: e.target.value })} />
                   <input className="input" placeholder="Contact Person" value={quickCust.contactPerson} onChange={(e) => setQuickCust({ ...quickCust, contactPerson: e.target.value })} />
-                  <input className="input" placeholder="Mobile" value={quickCust.mobile} onChange={(e) => setQuickCust({ ...quickCust, mobile: e.target.value })} />
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    pattern="\d{10}"
+                    maxLength={10}
+                    title="Enter a 10-digit mobile number"
+                    className="input"
+                    placeholder="Mobile (10 digits)"
+                    value={quickCust.mobile}
+                    onChange={(e) => setQuickCust({ ...quickCust, mobile: sanitizePhoneInput(e.target.value) })}
+                  />
                   <input className="input mono" placeholder="GSTIN" value={quickCust.gstNumber} onChange={(e) => setQuickCust({ ...quickCust, gstNumber: e.target.value.toUpperCase() })} />
                   <input className="input" placeholder="State (e.g. Gujarat)" value={quickCust.state} onChange={(e) => setQuickCust({ ...quickCust, state: e.target.value })} />
                 </div>
@@ -537,15 +576,14 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
 
             <div className="form-group">
               <label className="form-label">Business Vertical *</label>
-              <select
-                className="select"
+              <ComboInput
+                required
                 value={form.businessLine}
-                onChange={(e) => handleBusinessLineChange(e.target.value)}
-              >
-                {HVAC_BUSINESS_LINES.map((b) => (
-                  <option key={b} value={b}>{b}</option>
-                ))}
-              </select>
+                onChange={handleBusinessLineChange}
+                options={HVAC_BUSINESS_LINES}
+                placeholder="Select or enter business vertical..."
+                ariaLabel="Toggle Business Vertical options"
+              />
             </div>
             <div className="form-group">
               <label className="form-label">Design / System Spec</label>
@@ -595,24 +633,27 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                 </button>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="boq-line-grid line-grid-header">
+                  <span>Section</span>
+                  <span>Description *</span>
+                  <span>Size / Spec</span>
+                  <span>Qty</span>
+                  <span>Unit</span>
+                  <span>Supply ₹</span>
+                  <span>Insta ₹</span>
+                  <span />
+                </div>
                 {form.items.map((it, idx) => (
                   <div
                     key={idx}
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '110px 1.8fr 80px 65px 75px 100px 95px 34px',
-                      gap: 6,
-                      alignItems: 'center'
-                    }}
+                    className="boq-line-grid"
                   >
-                    <select className="select" value={it.section} onChange={(e) => updateLine(idx, 'section', e.target.value)}>
-                      {BOQ_SECTIONS.map((sec) => (
-                        <option key={sec} value={sec}>{sec}</option>
-                      ))}
-                      {it.section && !BOQ_SECTIONS.includes(it.section) && (
-                        <option value={it.section}>{it.section}</option>
-                      )}
-                    </select>
+                    <input
+                      className="input"
+                      placeholder="Section"
+                      value={it.section ?? ''}
+                      onChange={(e) => updateLine(idx, 'section', e.target.value)}
+                    />
                     <input
                       className="input"
                       required
@@ -638,14 +679,12 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                       value={it.qty}
                       onChange={(e) => updateLine(idx, 'qty', e.target.value)}
                     />
-                    <select className="select" value={it.unit} onChange={(e) => updateLine(idx, 'unit', e.target.value)}>
-                      {BOQ_UNITS.map((u) => (
-                        <option key={u} value={u}>{u}</option>
-                      ))}
-                      {it.unit && !BOQ_UNITS.includes(it.unit) && (
-                        <option value={it.unit}>{it.unit}</option>
-                      )}
-                    </select>
+                    <input
+                      className="input"
+                      placeholder="Unit"
+                      value={it.unit ?? ''}
+                      onChange={(e) => updateLine(idx, 'unit', e.target.value)}
+                    />
                     <input
                       type="number"
                       min="0"
@@ -684,11 +723,25 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
             </div>
             <div className="form-group">
               <label className="form-label">GST Rate (%)</label>
-              <select className="select" value={form.gstRate} onChange={(e) => setForm({ ...form, gstRate: e.target.value })}>
-                <option value={18}>18% GST</option>
-                <option value={28}>28% GST</option>
-                <option value={12}>12% GST</option>
-              </select>
+              <ComboInput
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                required
+                className="input mono"
+                value={form.gstRate}
+                onChange={(val) => setForm({ ...form, gstRate: val })}
+                options={[
+                  { value: 18, label: '18% GST' },
+                  { value: 28, label: '28% GST' },
+                  { value: 12, label: '12% GST' },
+                  { value: 5, label: '5% GST' },
+                  { value: 0, label: '0% GST' }
+                ]}
+                placeholder="Enter GST %"
+                ariaLabel="Toggle GST Rate options"
+              />
             </div>
             <div className="form-group">
               <label className="form-label">Valid Until</label>
@@ -747,7 +800,38 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
               >
                 Edit Quotation
               </button>
-              <button type="button" className="btn btn-secondary" onClick={() => setPreviewQtn(null)}>Close</button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  const cust = customers.find((c) => c.id === previewQtn.customerId);
+                  const share = buildQuotationShare({
+                    qtn: previewQtn,
+                    customer: cust,
+                    totals: calcTotals(previewQtn),
+                    groupedSections: groupedPreviewSections
+                  });
+                  openEmailShare({ to: share.email, subject: share.subject, body: share.text, fileName: share.fileName, onNotify: addToast });
+                }}
+              >
+                <Icon name="mail" size={15} /> Send Email
+              </button>
+              <button
+                type="button"
+                className="btn btn-success"
+                onClick={() => {
+                  const cust = customers.find((c) => c.id === previewQtn.customerId);
+                  const share = buildQuotationShare({
+                    qtn: previewQtn,
+                    customer: cust,
+                    totals: calcTotals(previewQtn),
+                    groupedSections: groupedPreviewSections
+                  });
+                  openWhatsAppShare({ phone: share.phone, text: share.text, fileName: share.fileName, onNotify: addToast });
+                }}
+              >
+                <Icon name="message" size={15} /> WhatsApp
+              </button>
               <button type="button" className="btn btn-primary" onClick={() => window.print()}>
                 <Icon name="printer" size={15} /> Print / Save PDF
               </button>
@@ -790,7 +874,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                   const secSupplyTotal = grp.lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.supplyRate || 0), 0);
                   const secInstaTotal = grp.lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.instaRate || 0), 0);
                   const secSubTotal = secSupplyTotal + secInstaTotal;
-                  const secGst = Math.round((secSubTotal * Number(previewQtn.gstRate || 18)) / 100 * 100) / 100;
+                  const secGst = Math.round((secSubTotal * Number(previewQtn.gstRate ?? 18)) / 100 * 100) / 100;
                   const isTradingOnlySection = grp.section === 'TRADING' && secInstaTotal === 0;
                   const summaryLabelSpan = isTradingOnlySection ? 6 : 7;
                   const summaryValueSpan = isTradingOnlySection ? 1 : 2;

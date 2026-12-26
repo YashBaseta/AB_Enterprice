@@ -5,7 +5,7 @@ import { BrandLogo } from './BrandLogo';
 import { COMPANY_INFO } from '../utils/formatters';
 
 export function LoginScreen() {
-  const { loginWithCredentials, backendConnected, backendChecking, refreshFromBackend, theme, toggleTheme } = useErp();
+  const { loginWithCredentials, backendConnected, backendChecking, refreshFromBackend } = useErp();
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -31,12 +31,9 @@ export function LoginScreen() {
       <div className="login-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
           <BrandLogo variant="sidebar" />
-          <button type="button" className="icon-btn" onClick={toggleTheme} title="Toggle Theme">
-            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />
-          </button>
         </div>
 
-        <h2 style={{ margin: '0 0 6px', fontSize: 19 }}>AB ENTERPRISE — Sign In</h2>
+        <h1 style={{ margin: '0 0 6px', fontSize: 19, fontWeight: 700 }}>AB ENTERPRISE — Sign In</h1>
         <p style={{ margin: '0 0 18px', fontSize: 13, color: 'var(--text-secondary)' }}>
           {COMPANY_INFO.tagline} · Nava Naroda, Ahmedabad ({COMPANY_INFO.gstin})
         </p>
@@ -156,16 +153,24 @@ export function LoginScreen() {
             <Icon name="lock" size={14} />
             <span>Authorized AB ENTERPRISE staff access only</span>
           </span>
-          <span
-            className={`badge ${backendConnected ? 'badge-emerald' : backendChecking ? 'badge-amber' : 'badge-rose'}`}
-            style={{ cursor: !backendConnected && !backendChecking ? 'pointer' : 'default' }}
-            onClick={() => {
-              if (!backendConnected && !backendChecking) refreshFromBackend();
-            }}
-            title={backendConnected ? 'Connected to PostgreSQL' : 'Click to retry database connection'}
-          >
-            {backendConnected ? 'PostgreSQL Live' : backendChecking ? 'Connecting DB...' : 'DB Offline (Retry)'}
-          </span>
+          {!backendConnected && !backendChecking ? (
+            <button
+              type="button"
+              className="badge badge-rose"
+              style={{ border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              onClick={() => refreshFromBackend()}
+              title="Click to retry database connection"
+            >
+              DB Offline (Retry)
+            </button>
+          ) : (
+            <span
+              className={`badge ${backendConnected ? 'badge-emerald' : 'badge-amber'}`}
+              title={backendConnected ? 'Connected to PostgreSQL' : 'Connecting to PostgreSQL...'}
+            >
+              {backendConnected ? 'PostgreSQL Live' : 'Connecting DB...'}
+            </span>
+          )}
         </div>
       </div>
     </div>

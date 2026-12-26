@@ -189,6 +189,13 @@ export function MaterialsPage() {
                     </tr>
                   );
                 })}
+                {filteredMaterials.length === 0 && (
+                  <tr>
+                    <td colSpan={8} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                      No materials matching current search/filter.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -232,6 +239,13 @@ export function MaterialsPage() {
                   </tr>
                 );
               })}
+              {stockTransactions.length === 0 && (
+                <tr>
+                  <td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No stock inward or job issue movements logged yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

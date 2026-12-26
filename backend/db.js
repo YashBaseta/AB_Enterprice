@@ -5,6 +5,49 @@ const { Pool } = require('pg');
 
 const DEFAULT_ADMIN_USERNAME = process.env.ADMIN_USER_ID || 'AB_Enterprise';
 const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Ab@enterprise#123';
+const TOKEN_TTL_MS = Number(process.env.AUTH_TOKEN_TTL_HOURS || 24) * 60 * 60 * 1000;
+
+function getAuthSecret() {
+  if (process.env.AUTH_SECRET && String(process.env.AUTH_SECRET).trim()) {
+    return String(process.env.AUTH_SECRET).trim();
+  }
+  const seed = process.env.DATABASE_URL || `${DEFAULT_ADMIN_USERNAME}:${DEFAULT_ADMIN_PASSWORD}`;
+  return crypto.createHash('sha256').update(`ab-erp-token:${seed}`).digest('hex');
+}
+
+function createAuthToken(user) {
+  const payload = {
+    uid: user.id,
+    rid: user.role_id || user.roleId,
+    exp: Date.now() + TOKEN_TTL_MS
+  };
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getAuthSecret()).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function verifyAuthToken(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  if (!body || !sig) return null;
+  try {
+    const expected = crypto.createHmac('sha256', getAuthSecret()).update(body).digest('base64url');
+    const sigBuf = Buffer.from(sig, 'utf8');
+    const expBuf = Buffer.from(expected, 'utf8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return null;
+    }
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!payload?.uid || !payload?.exp || Number(payload.exp) <= Date.now()) {
+      return null;
+    }
+    return payload;
+  } catch {
+    return null;
+  }
+}
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -69,15 +112,15 @@ const DEFAULT_ROLES = [
     description: 'Full visibility over HVAC projects, AMC, GST billing, P&L & access control',
     permissions: [
       'dashboard', 'customers', 'quotations', 'jobs', 'production', 'machines',
-      'quality', 'dispatch', 'materials', 'tooling', 'suppliers', 'billing',
+      'dispatch', 'materials', 'tooling', 'suppliers', 'billing',
       'expenses', 'reports', 'users'
     ]
   },
   {
     id: 'role-supervisor',
     name: 'Project & Site Engineer',
-    description: 'Project planning, technician site logs, AMC schedules, commissioning & dispatch',
-    permissions: ['dashboard', 'customers', 'quotations', 'jobs', 'production', 'machines', 'quality', 'dispatch', 'materials', 'tooling', 'reports']
+    description: 'Project planning, technician site logs, AMC schedules & dispatch',
+    permissions: ['dashboard', 'customers', 'quotations', 'jobs', 'production', 'machines', 'dispatch', 'materials', 'tooling', 'reports']
   },
   {
     id: 'role-store',
@@ -94,8 +137,8 @@ const DEFAULT_ROLES = [
   {
     id: 'role-operator',
     name: 'HVAC Technician',
-    description: 'Daily site installation/service logs, AMC PM visits & commissioning readings',
-    permissions: ['jobs', 'production', 'machines', 'quality']
+    description: 'Daily site installation/service logs & AMC PM visits',
+    permissions: ['jobs', 'production', 'machines']
   }
 ];
 
@@ -112,6 +155,10 @@ async function initDatabase() {
         [r.id, r.name, r.description, JSON.stringify(r.permissions)]
       );
     }
+  } else {
+    await pool.query(
+      `UPDATE roles SET permissions = permissions - 'quality' WHERE permissions ? 'quality'`
+    );
   }
 
   const userRes = await pool.query('SELECT COUNT(*)::int AS cnt FROM users');
@@ -164,4 +211,13 @@ async function initDatabase() {
   }
 }
 
-module.exports = { pool, initDatabase, checkDatabase, DEFAULT_ROLES, hashPassword, verifyPassword };
+module.exports = {
+  pool,
+  initDatabase,
+  checkDatabase,
+  DEFAULT_ROLES,
+  hashPassword,
+  verifyPassword,
+  createAuthToken,
+  verifyAuthToken
+};

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
+import { StatusDropdown } from '../components/StatusDropdown';
 import {
   formatDate,
   formatINR,
@@ -10,6 +11,7 @@ import {
   isJobDelayed,
   JOB_STATUSES,
   PRIORITIES,
+  sanitizePhoneInput,
   todayISO
 } from '../utils/formatters';
 
@@ -21,8 +23,8 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
     addCustomer,
     addJob,
     updateJob,
+    deleteJob,
     productionEntries,
-    inspections,
     computed,
     addToast
   } = useErp();
@@ -35,7 +37,9 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
   const [sortBy, setSortBy] = useState('jobNumber_desc');
 
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [selectedJob, setSelectedJob] = useState(null);
+  const [selectedJobId, setSelectedJobId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deletingJob, setDeletingJob] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [custSearch, setCustSearch] = useState('');
@@ -96,6 +100,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
   }, [customers, custSearch]);
 
   const selectedFormCustomer = customers.find((c) => c.id === jobForm.customerId);
+  const selectedJob = selectedJobId ? jobs.find((j) => j.id === selectedJobId) || null : null;
 
   const filteredJobs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -186,7 +191,11 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
   };
 
   const handleQuickAddCustomer = async () => {
-    if (!quickCust.companyName.trim() || saving) return;
+    if (saving) return;
+    if (!quickCust.companyName.trim()) {
+      addToast('Please enter Company Name before creating a quick customer.', 'warning');
+      return;
+    }
     setSaving(true);
     try {
       const created = await addCustomer({
@@ -289,7 +298,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                 return (
                   <tr key={j.id}>
                     <td>
-                      <div className="mono" style={{ fontWeight: 700 }}>{j.jobNumber}</div>
+                      <div className="mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{j.jobNumber}</div>
                       <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>PO: {j.customerPoNumber}</div>
                     </td>
                     <td>
@@ -323,12 +332,22 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                       </div>
                     </td>
                     <td>
-                      <span className={`badge ${getStatusBadgeClass(j.status)}`}>{j.status}</span>
+                      <StatusDropdown
+                        value={j.status}
+                        options={JOB_STATUSES}
+                        onChange={(nextStatus) => updateJob(j.id, { status: nextStatus })}
+                        ariaLabel={`Change status for ${j.jobNumber}`}
+                      />
                     </td>
                     <td className="text-right">
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedJob(j)}>
-                        Manage
-                      </button>
+                      <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end' }}>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedJobId(j.id)}>
+                          Manage
+                        </button>
+                        <button type="button" className="btn btn-danger btn-sm" onClick={() => setDeleteTarget(j)}>
+                          Delete
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -406,9 +425,19 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
             ) : (
               <div className="form-grid-3">
                 <input className="input" placeholder="Company Name *" value={quickCust.companyName} onChange={(e) => setQuickCust({ ...quickCust, companyName: e.target.value })} />
-                <input className="input" placeholder="Contact Person *" value={quickCust.contactPerson} onChange={(e) => setQuickCust({ ...quickCust, contactPerson: e.target.value })} />
-                <input className="input" placeholder="Mobile *" value={quickCust.mobile} onChange={(e) => setQuickCust({ ...quickCust, mobile: e.target.value })} />
-                <input className="input mono" placeholder="GSTIN *" value={quickCust.gstNumber} onChange={(e) => setQuickCust({ ...quickCust, gstNumber: e.target.value.toUpperCase() })} />
+                <input className="input" placeholder="Contact Person" value={quickCust.contactPerson} onChange={(e) => setQuickCust({ ...quickCust, contactPerson: e.target.value })} />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  pattern="\d{10}"
+                  maxLength={10}
+                  title="Enter a 10-digit mobile number"
+                  className="input"
+                  placeholder="Mobile (10 digits)"
+                  value={quickCust.mobile}
+                  onChange={(e) => setQuickCust({ ...quickCust, mobile: sanitizePhoneInput(e.target.value) })}
+                />
+                <input className="input mono" placeholder="GSTIN" value={quickCust.gstNumber} onChange={(e) => setQuickCust({ ...quickCust, gstNumber: e.target.value.toUpperCase() })} />
                 <input className="input" placeholder="State" value={quickCust.state} onChange={(e) => setQuickCust({ ...quickCust, state: e.target.value })} />
                 <button type="button" className="btn btn-primary" onClick={handleQuickAddCustomer}>Save &amp; Select Customer</button>
               </div>
@@ -512,7 +541,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
         <Modal
           large
           title={`${selectedJob.jobNumber} — ${selectedJob.partName}`}
-          onClose={() => setSelectedJob(null)}
+          onClose={() => setSelectedJobId(null)}
           footer={
             <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -521,20 +550,14 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                   className="select"
                   style={{ width: 'auto' }}
                   value={selectedJob.status}
-                  onChange={async (e) => {
-                    const next = e.target.value;
-                    const updated = await updateJob(selectedJob.id, { status: next });
-                    if (updated) {
-                      setSelectedJob((prev) => ({ ...prev, status: next }));
-                    }
-                  }}
+                  onChange={(e) => updateJob(selectedJob.id, { status: e.target.value })}
                 >
                   {JOB_STATUSES.map((s) => (
                     <option key={s} value={s}>{s}</option>
                   ))}
                 </select>
               </div>
-              <button type="button" className="btn btn-primary" onClick={() => setSelectedJob(null)}>
+              <button type="button" className="btn btn-primary" onClick={() => setSelectedJobId(null)}>
                 Done
               </button>
             </div>
@@ -544,7 +567,6 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
             const cust = customers.find((c) => c.id === selectedJob.customerId);
             const cost = computed.jobCostMap[selectedJob.id] || {};
             const jobProd = productionEntries.filter((p) => p.jobId === selectedJob.id);
-            const jobQc = inspections.filter((q) => q.jobId === selectedJob.id);
             return (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                 <div className="grid-3">
@@ -629,33 +651,49 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                     </table>
                   </div>
                 </div>
-
-                {jobQc.length > 0 && (
-                  <div>
-                    <h4 style={{ margin: '0 0 8px' }}>Testing &amp; Commissioning ({jobQc.length})</h4>
-                    <div className="table-wrap card">
-                      <table className="table">
-                        <thead>
-                          <tr><th>Report #</th><th>Date</th><th>Rev</th><th>Accepted / Rework</th><th>Status</th></tr>
-                        </thead>
-                        <tbody>
-                          {jobQc.map((q) => (
-                            <tr key={q.id}>
-                              <td className="mono">{q.id}</td>
-                              <td className="mono">{formatDate(q.date)}</td>
-                              <td className="mono">{q.drawingRevision}</td>
-                              <td className="mono">{q.acceptedQty} / {q.rejectedQty}</td>
-                              <td><span className={`badge ${getStatusBadgeClass(q.status)}`}>{q.status}</span></td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
               </div>
             );
           })()}
+        </Modal>
+      )}
+
+      {deleteTarget && (
+        <Modal
+          title={`Delete Project / Job — ${deleteTarget.jobNumber}`}
+          onClose={() => setDeleteTarget(null)}
+          footer={
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => setDeleteTarget(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={deletingJob}
+                onClick={async () => {
+                  if (deletingJob) return;
+                  setDeletingJob(true);
+                  try {
+                    const ok = await deleteJob(deleteTarget.id);
+                    if (ok) {
+                      if (selectedJobId === deleteTarget.id) setSelectedJobId(null);
+                      setDeleteTarget(null);
+                    }
+                  } finally {
+                    setDeletingJob(false);
+                  }
+                }}
+              >
+                {deletingJob ? 'Deleting...' : 'Delete Job'}
+              </button>
+            </>
+          }
+        >
+          <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)' }}>
+            Are you sure you want to permanently delete project / job{' '}
+            <strong className="mono">{deleteTarget.jobNumber}</strong> ({deleteTarget.partName})?
+            This will also remove its site work logs and cannot be undone.
+          </p>
         </Modal>
       )}
     </div>

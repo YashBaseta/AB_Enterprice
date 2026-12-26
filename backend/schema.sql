@@ -40,8 +40,27 @@ CREATE TABLE IF NOT EXISTS customers (
   state TEXT DEFAULT 'Gujarat',
   status TEXT DEFAULT 'Active',
   notes TEXT DEFAULT '',
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  legal_name TEXT DEFAULT '',
+  trade_name TEXT DEFAULT '',
+  registration_status TEXT DEFAULT '',
+  registration_type TEXT DEFAULT '',
+  registration_date TEXT DEFAULT '',
+  business_address TEXT DEFAULT '',
+  state_code TEXT DEFAULT '',
+  last_gst_verified_at TEXT DEFAULT '',
+  gst_details JSONB NOT NULL DEFAULT '{}'::jsonb
 );
+
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS legal_name TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS trade_name TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS registration_status TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS registration_type TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS registration_date TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS business_address TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS state_code TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS last_gst_verified_at TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS gst_details JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS suppliers (
   id TEXT PRIMARY KEY,
@@ -52,7 +71,35 @@ CREATE TABLE IF NOT EXISTS suppliers (
   gst_number TEXT DEFAULT '',
   address TEXT DEFAULT '',
   materials_supplied TEXT DEFAULT '',
-  outstanding_balance NUMERIC(14, 2) NOT NULL DEFAULT 0
+  outstanding_balance NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  legal_name TEXT DEFAULT '',
+  trade_name TEXT DEFAULT '',
+  registration_status TEXT DEFAULT '',
+  registration_type TEXT DEFAULT '',
+  registration_date TEXT DEFAULT '',
+  business_address TEXT DEFAULT '',
+  state_code TEXT DEFAULT '',
+  last_gst_verified_at TEXT DEFAULT '',
+  gst_details JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS legal_name TEXT DEFAULT '';
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS trade_name TEXT DEFAULT '';
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS registration_status TEXT DEFAULT '';
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS registration_type TEXT DEFAULT '';
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS registration_date TEXT DEFAULT '';
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS business_address TEXT DEFAULT '';
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS state_code TEXT DEFAULT '';
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS last_gst_verified_at TEXT DEFAULT '';
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS gst_details JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+CREATE TABLE IF NOT EXISTS gst_cache (
+  gstin TEXT PRIMARY KEY,
+  provider TEXT DEFAULT 'gstinapi.in',
+  normalized_data JSONB NOT NULL,
+  raw_status TEXT DEFAULT '',
+  verified_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS amc_contracts (
@@ -83,6 +130,32 @@ CREATE TABLE IF NOT EXISTS service_logs (
   cost NUMERIC(14, 2) NOT NULL DEFAULT 0,
   downtime_hours NUMERIC(8, 2) NOT NULL DEFAULT 0,
   status TEXT DEFAULT 'Scheduled'
+);
+
+CREATE TABLE IF NOT EXISTS service_invoices (
+  id TEXT PRIMARY KEY,
+  invoice_number TEXT UNIQUE NOT NULL,
+  date TEXT NOT NULL,
+  amc_id TEXT REFERENCES amc_contracts(id) ON DELETE SET NULL,
+  customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  customer_name TEXT DEFAULT '',
+  location TEXT DEFAULT '',
+  address TEXT DEFAULT '',
+  gstin TEXT DEFAULT '',
+  kind_attn TEXT DEFAULT '',
+  subject TEXT DEFAULT '',
+  intro_text TEXT DEFAULT '',
+  contract_covers TEXT DEFAULT '',
+  routine_covers TEXT DEFAULT '',
+  exclusions TEXT DEFAULT '',
+  period_from TEXT DEFAULT '',
+  period_to TEXT DEFAULT '',
+  closing_note TEXT DEFAULT '',
+  signatory_name TEXT DEFAULT 'Akshay Barot',
+  signatory_mobile TEXT DEFAULT '7383172631',
+  gst_rate NUMERIC(6, 2) NOT NULL DEFAULT 0,
+  status TEXT DEFAULT 'Sent',
+  items JSONB NOT NULL DEFAULT '[]'::jsonb
 );
 
 CREATE TABLE IF NOT EXISTS materials (
@@ -164,6 +237,7 @@ CREATE TABLE IF NOT EXISTS site_logs (
   id TEXT PRIMARY KEY,
   date TEXT NOT NULL,
   job_id TEXT REFERENCES jobs(id) ON DELETE CASCADE,
+  job_reference TEXT DEFAULT '',
   machine_id TEXT DEFAULT '',
   operator_name TEXT DEFAULT '',
   shift TEXT DEFAULT 'Day Shift',
@@ -175,6 +249,8 @@ CREATE TABLE IF NOT EXISTS site_logs (
   downtime_reason TEXT DEFAULT '',
   notes TEXT DEFAULT ''
 );
+
+ALTER TABLE site_logs ADD COLUMN IF NOT EXISTS job_reference TEXT DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS stock_transactions (
   id TEXT PRIMARY KEY,
@@ -247,12 +323,38 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
   po_number TEXT UNIQUE NOT NULL,
   date TEXT NOT NULL,
   supplier_id TEXT REFERENCES suppliers(id) ON DELETE SET NULL,
+  supplier_name TEXT DEFAULT '',
   material_id TEXT DEFAULT '',
   item_name TEXT NOT NULL,
   quantity NUMERIC(14, 2) NOT NULL DEFAULT 1,
   unit_price NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  items JSONB NOT NULL DEFAULT '[]'::jsonb,
   status TEXT DEFAULT 'Ordered'
 );
+
+ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS supplier_name TEXT DEFAULT '';
+ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS items JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+CREATE TABLE IF NOT EXISTS supplier_invoices (
+  id TEXT PRIMARY KEY,
+  invoice_number TEXT UNIQUE NOT NULL,
+  supplier_bill_no TEXT DEFAULT '',
+  date TEXT NOT NULL,
+  due_date TEXT DEFAULT '',
+  po_id TEXT REFERENCES purchase_orders(id) ON DELETE SET NULL,
+  po_reference TEXT DEFAULT '',
+  supplier_id TEXT REFERENCES suppliers(id) ON DELETE SET NULL,
+  supplier_name TEXT DEFAULT '',
+  place_of_supply TEXT DEFAULT 'Gujarat',
+  gst_rate NUMERIC(6, 2) NOT NULL DEFAULT 18,
+  apply_round_off BOOLEAN NOT NULL DEFAULT true,
+  paid_amount NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  status TEXT DEFAULT 'Unpaid',
+  notes TEXT DEFAULT '',
+  items JSONB NOT NULL DEFAULT '[]'::jsonb
+);
+
+ALTER TABLE supplier_invoices ADD COLUMN IF NOT EXISTS po_reference TEXT DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS inspections (
   id TEXT PRIMARY KEY,
@@ -275,13 +377,20 @@ CREATE TABLE IF NOT EXISTS dispatches (
   challan_number TEXT UNIQUE NOT NULL,
   date TEXT NOT NULL,
   job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,
+  job_reference TEXT DEFAULT '',
   customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  customer_name TEXT DEFAULT '',
   dispatch_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
   transporter TEXT DEFAULT '',
   vehicle_number TEXT DEFAULT '',
   eway_bill_number TEXT DEFAULT '',
-  notes TEXT DEFAULT ''
+  notes TEXT DEFAULT '',
+  items JSONB NOT NULL DEFAULT '[]'::jsonb
 );
+
+ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS job_reference TEXT DEFAULT '';
+ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS customer_name TEXT DEFAULT '';
+ALTER TABLE dispatches ADD COLUMN IF NOT EXISTS items JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS audit_logs (
   id TEXT PRIMARY KEY,

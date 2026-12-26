@@ -220,6 +220,55 @@ export function downloadCSV(filename, headers, rows) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export function sanitizePhoneInput(value) {
+  return String(value ?? '').replace(/\D/g, '').slice(0, 10);
+}
+
+export function isValidPhone10(value, required = false) {
+  const digits = String(value ?? '').trim();
+  if (!digits) return !required;
+  return /^\d{10}$/.test(digits);
+}
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export function isValidEmail(value, required = false) {
+  const email = String(value ?? '').trim();
+  if (!email) return !required;
+  return EMAIL_REGEX.test(email);
+}
+
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+const VALID_GST_STATE_CODES = new Set([
+  '00',
+  '01', '02', '03', '04', '05', '06', '07', '08', '09', '10',
+  '11', '12', '13', '14', '15', '16', '17', '18', '19', '20',
+  '21', '22', '23', '24', '25', '26', '27', '28', '29', '30',
+  '31', '32', '33', '34', '35', '36', '37', '38', '97', '99'
+]);
+
+export function normalizeGstinInput(value) {
+  return String(value ?? '').trim().toUpperCase().replace(/\s+/g, '');
+}
+
+export function validateGstinFormat(value) {
+  const gstin = normalizeGstinInput(value);
+  if (!gstin) {
+    return { valid: false, gstin, error: 'Enter a 15-character GSTIN.' };
+  }
+  if (gstin.length !== 15 || !GSTIN_REGEX.test(gstin)) {
+    return {
+      valid: false,
+      gstin,
+      error: 'Invalid GSTIN format. Expected 15 characters (e.g. 24AAKCV1779Q1ZG).'
+    };
+  }
+  const stateCode = gstin.slice(0, 2);
+  if (!VALID_GST_STATE_CODES.has(stateCode)) {
+    return { valid: false, gstin, error: `Invalid GST state code "${stateCode}".` };
+  }
+  return { valid: true, gstin, stateCode, error: null };
+}
+
 export function getStatusBadgeClass(status) {
   const s = (status || '').toLowerCase();
   if (['completed', 'dispatched', 'paid', 'passed', 'approved', 'received', 'active', 'running'].includes(s)) {

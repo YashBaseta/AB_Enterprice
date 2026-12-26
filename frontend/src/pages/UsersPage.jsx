@@ -3,14 +3,17 @@ import { useErp } from '../context/ErpContext';
 import { MODULE_DEFINITIONS } from '../data/seedData';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
-import { getStatusBadgeClass } from '../utils/formatters';
+import { getStatusBadgeClass, sanitizePhoneInput } from '../utils/formatters';
 
 export function UsersPage() {
   const {
     users,
     roles,
+    currentUser,
     currentRole,
     addUser,
+    updateUser,
+    deleteUser,
     updateUserPassword,
     toggleUserStatus,
     toggleRolePermission,
@@ -19,13 +22,16 @@ export function UsersPage() {
 
   const [tab, setTab] = useState('users');
   const [showUserModal, setShowUserModal] = useState(false);
+  const [editingUser, setEditingUser] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deletingUser, setDeletingUser] = useState(false);
   const [savingUser, setSavingUser] = useState(false);
   const [form, setForm] = useState({
     username: '',
     password: '',
     name: '',
     email: '',
-    roleId: roles[4]?.id || 'role-operator',
+    roleId: '',
     phone: '',
     shift: 'Day Shift'
   });
@@ -37,6 +43,34 @@ export function UsersPage() {
 
   const isOwner = currentRole?.id === 'role-owner';
 
+  const openAddUserModal = () => {
+    setEditingUser(null);
+    setForm({
+      username: '',
+      password: '',
+      name: '',
+      email: '',
+      roleId: '',
+      phone: '',
+      shift: 'Day Shift'
+    });
+    setShowUserModal(true);
+  };
+
+  const openEditUserModal = (u) => {
+    setEditingUser(u);
+    setForm({
+      username: u.username || u.id,
+      password: '',
+      name: u.name || '',
+      email: u.email || '',
+      roleId: u.roleId || '',
+      phone: u.phone || '',
+      shift: u.shift || 'General'
+    });
+    setShowUserModal(true);
+  };
+
   return (
     <div>
       <div className="page-header">
@@ -47,7 +81,7 @@ export function UsersPage() {
           </p>
         </div>
         <div className="page-actions">
-          <button type="button" className="btn btn-primary" onClick={() => setShowUserModal(true)}>
+          <button type="button" className="btn btn-primary" onClick={openAddUserModal}>
             <Icon name="plus" size={16} /> Add Staff User
           </button>
         </div>
@@ -83,6 +117,7 @@ export function UsersPage() {
             <tbody>
               {users.map((u) => {
                 const role = roles.find((r) => r.id === u.roleId);
+                const isSelfOrPrimary = u.id === currentUser?.id || u.id === 'USR-01';
                 return (
                   <tr key={u.id}>
                     <td className="mono">{u.id}</td>
@@ -92,11 +127,34 @@ export function UsersPage() {
                       <div>{u.email}</div>
                       <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{u.phone}</div>
                     </td>
-                    <td><span className="badge badge-cyan">{role?.name}</span></td>
+                    <td>
+                      {isOwner ? (
+                        <select
+                          className="select"
+                          style={{ width: 'auto', minWidth: 170, padding: '5px 8px', fontSize: 12 }}
+                          value={u.roleId}
+                          onChange={(e) => updateUser(u.id, { ...u, roleId: e.target.value })}
+                          aria-label={`Change role for ${u.name}`}
+                        >
+                          {roles.map((r) => (
+                            <option key={r.id} value={r.id}>{r.name}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="badge badge-cyan">{role?.name}</span>
+                      )}
+                    </td>
                     <td>{u.shift}</td>
                     <td><span className={`badge ${getStatusBadgeClass(u.status)}`}>{u.status}</span></td>
                     <td className="text-right">
-                      <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end' }}>
+                      <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => openEditUserModal(u)}
+                        >
+                          Edit
+                        </button>
                         {isOwner && (
                           <button
                             type="button"
@@ -114,11 +172,27 @@ export function UsersPage() {
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => toggleUserStatus(u.id)}>
                           {u.status === 'Active' ? 'Deactivate' : 'Activate'}
                         </button>
+                        {isOwner && !isSelfOrPrimary && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => setDeleteTarget(u)}
+                          >
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
                 );
               })}
+              {users.length === 0 && (
+                <tr>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No staff users found.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -197,6 +271,13 @@ export function UsersPage() {
                   <td>{a.details}</td>
                 </tr>
               ))}
+              {auditLogs.length === 0 && (
+                <tr>
+                  <td colSpan={5} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No audit activity logged yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -204,13 +285,25 @@ export function UsersPage() {
 
       {showUserModal && (
         <Modal
-          title="Add AB ENTERPRISE Staff User"
-          onClose={() => setShowUserModal(false)}
+          title={editingUser ? `Edit Staff User — ${editingUser.username || editingUser.name}` : 'Add AB ENTERPRISE Staff User'}
+          onClose={() => {
+            setShowUserModal(false);
+            setEditingUser(null);
+          }}
           footer={
             <>
-              <button type="button" className="btn btn-secondary" onClick={() => setShowUserModal(false)}>Cancel</button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowUserModal(false);
+                  setEditingUser(null);
+                }}
+              >
+                Cancel
+              </button>
               <button type="submit" form="user-form" className="btn btn-primary" disabled={savingUser}>
-                {savingUser ? 'Creating...' : 'Create User'}
+                {savingUser ? 'Saving...' : editingUser ? 'Save Changes' : 'Create User'}
               </button>
             </>
           }
@@ -219,20 +312,24 @@ export function UsersPage() {
             id="user-form"
             onSubmit={async (e) => {
               e.preventDefault();
+              if (savingUser) return;
               setSavingUser(true);
               try {
-                const ok = await addUser(form);
+                const ok = editingUser
+                  ? await updateUser(editingUser.id, form)
+                  : await addUser(form);
                 if (ok) {
                   setForm({
                     username: '',
                     password: '',
                     name: '',
                     email: '',
-                    roleId: roles[4]?.id || 'role-operator',
+                    roleId: '',
                     phone: '',
                     shift: 'Day Shift'
                   });
                   setShowUserModal(false);
+                  setEditingUser(null);
                 }
               } finally {
                 setSavingUser(false);
@@ -250,18 +347,20 @@ export function UsersPage() {
                 onChange={(e) => setForm({ ...form, username: e.target.value })}
               />
             </div>
-            <div className="form-group">
-              <label className="form-label">Password *</label>
-              <input
-                type="password"
-                className="input"
-                minLength={6}
-                placeholder="Min 6 characters"
-                required
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-              />
-            </div>
+            {!editingUser && (
+              <div className="form-group">
+                <label className="form-label">Password *</label>
+                <input
+                  type="password"
+                  className="input"
+                  minLength={6}
+                  placeholder="Min 6 characters"
+                  required
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                />
+              </div>
+            )}
             <div className="form-group">
               <label className="form-label">Full Name *</label>
               <input className="input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -272,13 +371,24 @@ export function UsersPage() {
             </div>
             <div className="form-group">
               <label className="form-label">Role *</label>
-              <select className="select" value={form.roleId} onChange={(e) => setForm({ ...form, roleId: e.target.value })}>
+              <select className="select" required value={form.roleId} onChange={(e) => setForm({ ...form, roleId: e.target.value })}>
+                <option value="">— Select Role —</option>
                 {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
             </div>
             <div className="form-group">
               <label className="form-label">Phone</label>
-              <input className="input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+              <input
+                type="tel"
+                inputMode="numeric"
+                pattern="\d{10}"
+                maxLength={10}
+                title="Enter a 10-digit phone number"
+                placeholder="10-digit number"
+                className="input"
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: sanitizePhoneInput(e.target.value) })}
+              />
             </div>
             <div className="form-group full">
               <label className="form-label">Shift</label>
@@ -365,6 +475,43 @@ export function UsersPage() {
               />
             </div>
           </form>
+        </Modal>
+      )}
+
+      {deleteTarget && (
+        <Modal
+          title={`Delete User — ${deleteTarget.name}`}
+          onClose={() => setDeleteTarget(null)}
+          footer={
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => setDeleteTarget(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={deletingUser}
+                onClick={async () => {
+                  if (deletingUser) return;
+                  setDeletingUser(true);
+                  try {
+                    const ok = await deleteUser(deleteTarget.id);
+                    if (ok) setDeleteTarget(null);
+                  } finally {
+                    setDeletingUser(false);
+                  }
+                }}
+              >
+                {deletingUser ? 'Deleting...' : 'Delete User'}
+              </button>
+            </>
+          }
+        >
+          <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)' }}>
+            Are you sure you want to permanently delete staff user{' '}
+            <strong>{deleteTarget.name}</strong> (<span className="mono">{deleteTarget.username || deleteTarget.id}</span>)?
+            This action cannot be undone.
+          </p>
         </Modal>
       )}
     </div>

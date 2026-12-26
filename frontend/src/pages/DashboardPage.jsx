@@ -141,10 +141,23 @@ export function DashboardPage({ onOpenQuotation }) {
     [jobs]
   );
 
+  const delayedIds = useMemo(() => new Set(computed.delayedJobsList.map((j) => j.id)), [computed.delayedJobsList]);
+  const onTimePending = jobs.filter(
+    (j) =>
+      ['Enquiry', 'Site Survey', 'Quotation', 'PO Received', 'Material Pending'].includes(j.status) &&
+      !delayedIds.has(j.id)
+  ).length;
+  const onTimeRunning = jobs.filter(
+    (j) => ['Work in Progress', 'Testing & Commissioning'].includes(j.status) && !delayedIds.has(j.id)
+  ).length;
+  const onTimeCompleted = jobs.filter(
+    (j) => ['Completed', 'Dispatched', 'Closed'].includes(j.status) && !delayedIds.has(j.id)
+  ).length;
+
   const jobBreakdown = [
-    { label: 'Enquiry / PO Pending', value: computed.pendingJobs, color: '#3b82f6' },
-    { label: 'Site Work / Testing', value: computed.runningJobs, color: '#06b6d4' },
-    { label: 'Completed / Handover', value: computed.completedJobs, color: '#10b981' },
+    { label: 'Enquiry / PO Pending', value: onTimePending, color: '#3b82f6' },
+    { label: 'Site Work / Testing', value: onTimeRunning, color: '#06b6d4' },
+    { label: 'Completed / Handover', value: onTimeCompleted, color: '#10b981' },
     { label: 'Delayed', value: computed.delayedJobs, color: '#f43f5e' }
   ];
 
@@ -220,12 +233,11 @@ export function DashboardPage({ onOpenQuotation }) {
                 onClick={() => onOpenQuotation?.('manual')}
                 title="Create a new HVAC quotation manually"
               >
-                <Icon name="quotations" size={15} /> + Manual Quotation
+                <Icon name="plus" size={15} /> Manual Quotation
               </button>
               <button
                 type="button"
-                className="btn btn-secondary"
-                style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                className="btn btn-outline-accent"
                 onClick={() => setShowExcelModal(true)}
                 title="Upload customer Excel BOQ, fill prices per row, and export/save quote"
               >
@@ -240,8 +252,7 @@ export function DashboardPage({ onOpenQuotation }) {
           )}
           <button
             type="button"
-            className="btn btn-secondary"
-            style={{ borderColor: 'var(--emerald)', color: 'var(--emerald)' }}
+            className="btn btn-outline-emerald"
             onClick={handleExportAllExcel}
             title="Export all ERP data (Summary, Customers, Quotes, Jobs, AMC, Invoices, Inventory, Expenses & Logs) as Excel (.xlsx)"
           >
@@ -316,7 +327,7 @@ export function DashboardPage({ onOpenQuotation }) {
               <div>
                 <h3 className="card-title">Monthly Revenue, Expenses &amp; Net Surplus</h3>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Financial trajectory (*Dec calculated live from current invoices &amp; expenses)
+                  Financial trajectory (*{new Date().toLocaleDateString('en-US', { month: 'short' })} calculated live from current invoices &amp; expenses)
                 </div>
               </div>
               <span className={`badge ${computed.netProfit >= 0 ? 'badge-emerald' : 'badge-rose'}`}>

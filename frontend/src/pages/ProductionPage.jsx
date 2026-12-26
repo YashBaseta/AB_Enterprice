@@ -2,12 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
+import { ComboInput } from '../components/ComboInput';
 import { formatDate, getStatusBadgeClass } from '../utils/formatters';
 
 export function ProductionPage() {
-  const { jobs, amcContracts, users, productionEntries, addProductionEntry, addToast } = useErp();
+  const { jobs, amcContracts, users, productionEntries, addProductionEntry, updateProductionEntry, addToast } = useErp();
   const [tab, setTab] = useState('entries');
   const [showModal, setShowModal] = useState(false);
+  const [editingEntryId, setEditingEntryId] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const activeJobs = jobs.filter((j) => !['Completed', 'Dispatched', 'Closed', 'Cancelled'].includes(j.status));
@@ -43,26 +45,74 @@ export function ProductionPage() {
     return Object.values(map);
   }, [productionEntries]);
 
+  const openCreateModal = () => {
+    setEditingEntryId(null);
+    setForm({
+      jobId: activeJobs[0]?.id || jobs[0]?.id || '',
+      machineId: amcContracts[0]?.id || '',
+      operatorName: technicians.find((u) => u.roleId === 'role-operator')?.name || technicians[0]?.name || '',
+      shift: 'Day Shift',
+      plannedQty: 4,
+      completedQty: 4,
+      rejectedQty: 0,
+      productionTimeHrs: 8.0,
+      downtimeHrs: 0.5,
+      downtimeReason: '',
+      notes: ''
+    });
+    setShowModal(true);
+  };
+
+  const openEditModal = (entry) => {
+    setEditingEntryId(entry.id);
+    setForm({
+      jobId: entry.jobId || entry.jobReference || '',
+      machineId: entry.machineId || '',
+      operatorName: entry.operatorName || '',
+      shift: entry.shift || 'Day Shift',
+      plannedQty: Number(entry.plannedQty ?? 0),
+      completedQty: Number(entry.completedQty ?? 0),
+      rejectedQty: Number(entry.rejectedQty ?? 0),
+      productionTimeHrs: Number(entry.productionTimeHrs ?? 0),
+      downtimeHrs: Number(entry.downtimeHrs ?? 0),
+      downtimeReason: entry.downtimeReason || '',
+      notes: entry.notes || ''
+    });
+    setShowModal(true);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (saving) return;
-    const jobId = form.jobId || activeJobs[0]?.id || jobs[0]?.id || '';
+    const jobId = String(form.jobId || '').trim();
+    const operatorName = String(form.operatorName || '').trim();
     if (!jobId) {
-      addToast('Please create a Project / Job first before logging site work.', 'warning');
+      addToast('Please select or enter a Project / Service Job.', 'warning');
+      return;
+    }
+    if (!operatorName) {
+      addToast('Please select or enter a Technician / Engineer.', 'warning');
       return;
     }
     setSaving(true);
     try {
-      const saved = await addProductionEntry({
+      const payload = {
         ...form,
         jobId,
+        operatorName,
         plannedQty: Number(form.plannedQty),
         completedQty: Number(form.completedQty),
         rejectedQty: Number(form.rejectedQty),
         productionTimeHrs: Number(form.productionTimeHrs),
         downtimeHrs: Number(form.downtimeHrs)
-      });
-      if (saved) setShowModal(false);
+      };
+      const saved = editingEntryId
+        ? await updateProductionEntry(editingEntryId, payload)
+        : await addProductionEntry(payload);
+      if (saved) {
+        setShowModal(false);
+        setEditingEntryId(null);
+      }
     } finally {
       setSaving(false);
     }
@@ -81,14 +131,7 @@ export function ProductionPage() {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => {
-              setForm((prev) => ({
-                ...prev,
-                jobId: prev.jobId || activeJobs[0]?.id || jobs[0]?.id || '',
-                operatorName: prev.operatorName || technicians.find((u) => u.roleId === 'role-operator')?.name || technicians[0]?.name || ''
-              }));
-              setShowModal(true);
-            }}
+            onClick={openCreateModal}
           >
             <Icon name="plus" size={16} /> Log Daily Site Work
           </button>
@@ -119,6 +162,7 @@ export function ProductionPage() {
                 <th className="text-right">Plan / Done / Rework</th>
                 <th className="text-right">Site / Hold (h)</th>
                 <th>Site Work Notes</th>
+                <th className="text-right">Action</th>
               </tr>
             </thead>
             <tbody>
@@ -129,8 +173,8 @@ export function ProductionPage() {
                     <td className="mono">{p.id}</td>
                     <td className="mono">{formatDate(p.date)}</td>
                     <td>
-                      <div className="mono" style={{ fontWeight: 600 }}>{p.jobId}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{job?.partName}</div>
+                      <div className="mono" style={{ fontWeight: 600 }}>{p.jobId || p.jobReference}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{job?.partName || (p.jobReference ? 'Manual Site Entry' : '')}</div>
                     </td>
                     <td>
                       <div>{p.operatorName}</div>
@@ -149,9 +193,21 @@ export function ProductionPage() {
                         <div style={{ fontSize: 11.5, color: 'var(--amber)' }}>Site Hold: {p.downtimeReason}</div>
                       )}
                     </td>
+                    <td className="text-right">
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditModal(p)}>
+                        Edit
+                      </button>
+                    </td>
                   </tr>
                 );
               })}
+              {productionEntries.length === 0 && (
+                <tr>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No daily site installation logs recorded yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -196,6 +252,13 @@ export function ProductionPage() {
                   </tr>
                 );
               })}
+              {jobs.length === 0 && (
+                <tr>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No project jobs available yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -225,6 +288,13 @@ export function ProductionPage() {
                   <td className="text-right mono">{t.holdHrs.toFixed(1)} h</td>
                 </tr>
               ))}
+              {techSummary.length === 0 && (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No technician output summary available yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -232,13 +302,25 @@ export function ProductionPage() {
 
       {showModal && (
         <Modal
-          title="Log Daily Site Work / Installation Entry"
-          onClose={() => setShowModal(false)}
+          title={editingEntryId ? `Edit Site Work Entry — ${editingEntryId}` : 'Log Daily Site Work / Installation Entry'}
+          onClose={() => {
+            setShowModal(false);
+            setEditingEntryId(null);
+          }}
           footer={
             <>
-              <button type="button" className="btn btn-secondary" onClick={() => setShowModal(false)}>Cancel</button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowModal(false);
+                  setEditingEntryId(null);
+                }}
+              >
+                Cancel
+              </button>
               <button type="submit" form="prod-form" className="btn btn-primary" disabled={saving}>
-                {saving ? 'Saving...' : 'Save Site Entry'}
+                {saving ? 'Saving...' : editingEntryId ? 'Save Changes' : 'Save Site Entry'}
               </button>
             </>
           }
@@ -246,21 +328,30 @@ export function ProductionPage() {
           <form id="prod-form" onSubmit={handleSubmit} className="form-grid">
             <div className="form-group full">
               <label className="form-label">Select Project / Service Job *</label>
-              <select className="select" value={form.jobId} onChange={(e) => setForm({ ...form, jobId: e.target.value })}>
-                {jobs.filter((j) => j.status !== 'Closed' && j.status !== 'Cancelled').map((j) => (
-                  <option key={j.id} value={j.id}>
-                    {j.jobNumber} — {j.partName} (Bal: {Math.max(0, j.quantity - j.completedQty)} units)
-                  </option>
-                ))}
-              </select>
+              <ComboInput
+                required
+                value={form.jobId}
+                onChange={(val) => setForm({ ...form, jobId: val })}
+                options={jobs
+                  .filter((j) => j.status !== 'Closed' && j.status !== 'Cancelled')
+                  .map((j) => ({
+                    value: j.id,
+                    label: `${j.jobNumber} — ${j.partName} (Bal: ${Math.max(0, j.quantity - j.completedQty)} units)`
+                  }))}
+                placeholder="Select project / job or type site reference..."
+                ariaLabel="Toggle Project / Service Job options"
+              />
             </div>
             <div className="form-group">
               <label className="form-label">Technician / Engineer *</label>
-              <select className="select" value={form.operatorName} onChange={(e) => setForm({ ...form, operatorName: e.target.value })}>
-                {technicians.map((o) => (
-                  <option key={o.id} value={o.name}>{o.name}</option>
-                ))}
-              </select>
+              <ComboInput
+                required
+                value={form.operatorName}
+                onChange={(val) => setForm({ ...form, operatorName: val })}
+                options={technicians.map((o) => o.name)}
+                placeholder="Select or enter technician name..."
+                ariaLabel="Toggle Technician / Engineer options"
+              />
             </div>
             <div className="form-group">
               <label className="form-label">Shift</label>

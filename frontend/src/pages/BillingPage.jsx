@@ -10,14 +10,17 @@ import {
   formatINR,
   formatINRDecimal,
   getStatusBadgeClass,
-  numberToIndianWords
+  numberToIndianWords,
+  sanitizePhoneInput
 } from '../utils/formatters';
+import { buildInvoiceShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
 
 export function BillingPage() {
-  const { computed, customers, jobs, payments, addCustomer, addInvoice, recordPayment, addToast } = useErp();
+  const { computed, customers, jobs, payments, addCustomer, addInvoice, updateInvoice, recordPayment, addToast } = useErp();
 
   const [tab, setTab] = useState('invoices');
   const [showInvModal, setShowInvModal] = useState(false);
+  const [editingInvId, setEditingInvId] = useState(null);
   const [payTarget, setPayTarget] = useState(null);
   const [previewInv, setPreviewInv] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -103,6 +106,58 @@ export function BillingPage() {
     });
   }, [previewInv]);
 
+  const openCreateInvModal = (docType) => {
+    setEditingInvId(null);
+    setInvForm({
+      docType,
+      customerId: customers[0]?.id || '',
+      jobId: '',
+      referenceNo: '',
+      gstRate: 18,
+      dueDate: '2026-12-23',
+      items: [{ description: '', hsn: '9987', qty: 1, unit: 'nos', rate: 0 }]
+    });
+    setShowQuickCust(customers.length === 0);
+    setQuickCust({ companyName: '', contactPerson: '', mobile: '', gstNumber: '', state: 'Gujarat' });
+    setShowInvModal(true);
+  };
+
+  const openEditInvModal = (inv) => {
+    const normalizedItems =
+      Array.isArray(inv.items) && inv.items.length > 0
+        ? inv.items.map((it) => ({
+            description: it.description || '',
+            hsn: it.hsn || '9987',
+            qty: Number(it.qty || 1),
+            unit: it.unit || 'nos',
+            rate: Number(it.rate || 0)
+          }))
+        : [
+            {
+              description: inv.description || '',
+              hsn: '9987',
+              qty: Number(inv.quantity || 1),
+              unit: 'nos',
+              rate: Number(inv.rate || 0)
+            }
+          ];
+    setEditingInvId(inv.id);
+    setInvForm({
+      docType: inv.docType || 'Tax Invoice',
+      customerId: inv.customerId || customers[0]?.id || '',
+      jobId: inv.jobId || '',
+      referenceNo: inv.referenceNo || '',
+      gstRate: Number(inv.gstRate ?? 18),
+      dueDate: inv.dueDate || '2026-12-23',
+      items: normalizedItems
+    });
+    setShowQuickCust(false);
+    setQuickCust({ companyName: '', contactPerson: '', mobile: '', gstNumber: '', state: 'Gujarat' });
+    setShowInvModal(true);
+  };
+
+  const editingInvObj = editingInvId ? computed.invoiceDetails.find((i) => i.id === editingInvId) : null;
+
   return (
     <div>
       <div className="page-header no-print">
@@ -116,22 +171,14 @@ export function BillingPage() {
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => {
-              setInvForm((p) => ({ ...p, docType: 'Proforma', customerId: p.customerId || customers[0]?.id || '' }));
-              setShowQuickCust(customers.length === 0);
-              setShowInvModal(true);
-            }}
+            onClick={() => openCreateInvModal('Proforma')}
           >
             <Icon name="plus" size={16} /> New Proforma Invoice
           </button>
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => {
-              setInvForm((p) => ({ ...p, docType: 'Tax Invoice', customerId: p.customerId || customers[0]?.id || '' }));
-              setShowQuickCust(customers.length === 0);
-              setShowInvModal(true);
-            }}
+            onClick={() => openCreateInvModal('Tax Invoice')}
           >
             <Icon name="plus" size={16} /> Generate Tax Invoice
           </button>
@@ -198,6 +245,9 @@ export function BillingPage() {
                   <td><span className={`badge ${getStatusBadgeClass(inv.status)}`}>{inv.status}</span></td>
                   <td className="text-right">
                     <div style={{ display: 'inline-flex', gap: 6 }}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditInvModal(inv)}>
+                        Edit
+                      </button>
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPreviewInv(inv)}>
                         PDF
                       </button>
@@ -217,10 +267,10 @@ export function BillingPage() {
                   </td>
                 </tr>
               ))}
-              {customerOutstanding.length === 0 && (
+              {computed.invoiceDetails.length === 0 && (
                 <tr>
-                  <td colSpan={5} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
-                    No customer billing or outstanding balances yet.
+                  <td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No invoices or proforma bills generated yet.
                   </td>
                 </tr>
               )}
@@ -294,10 +344,10 @@ export function BillingPage() {
                   </td>
                 </tr>
               ))}
-              {customerOutstanding.length === 0 && (
+              {computed.invoiceDetails.length === 0 && (
                 <tr>
-                  <td colSpan={5} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
-                    No customer billing or outstanding balances yet.
+                  <td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No invoices or proforma bills generated yet.
                   </td>
                 </tr>
               )}
@@ -306,17 +356,33 @@ export function BillingPage() {
         </div>
       )}
 
-      {/* Generate Proforma / Tax Invoice Modal */}
+      {/* Generate / Edit Proforma / Tax Invoice Modal */}
       {showInvModal && (
         <Modal
           large
-          title={`Generate ${invForm.docType === 'Proforma' ? 'Proforma Invoice' : 'GST Tax Invoice'}`}
-          onClose={() => setShowInvModal(false)}
+          title={
+            editingInvId
+              ? `Edit ${invForm.docType === 'Proforma' ? 'Proforma Invoice' : 'GST Tax Invoice'} — ${editingInvObj?.invoiceNumber || editingInvId}`
+              : `Generate ${invForm.docType === 'Proforma' ? 'Proforma Invoice' : 'GST Tax Invoice'}`
+          }
+          onClose={() => {
+            setShowInvModal(false);
+            setEditingInvId(null);
+          }}
           footer={
             <>
-              <button type="button" className="btn btn-secondary" onClick={() => setShowInvModal(false)}>Cancel</button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowInvModal(false);
+                  setEditingInvId(null);
+                }}
+              >
+                Cancel
+              </button>
               <button type="submit" form="inv-form" className="btn btn-primary" disabled={saving}>
-                {saving ? 'Saving...' : `Save ${invForm.docType === 'Proforma' ? 'Proforma' : 'Tax Invoice'}`}
+                {saving ? 'Saving...' : editingInvId ? 'Save Changes' : `Save ${invForm.docType === 'Proforma' ? 'Proforma' : 'Tax Invoice'}`}
               </button>
             </>
           }
@@ -352,17 +418,26 @@ export function BillingPage() {
                 }));
                 const totQty = cleanItems.reduce((s, it) => s + it.qty, 0);
                 const cust = customers.find((c) => c.id === targetCustId);
-                const saved = await addInvoice({
+                const placeOfSupply = cust?.state || quickCust.state || 'Gujarat';
+                const gstCalc = computeGstSplit(formTaxable, placeOfSupply, Number(invForm.gstRate), true);
+                const payload = {
                   ...invForm,
                   customerId: targetCustId,
                   items: cleanItems,
                   description: cleanItems.map((i) => i.description).join(', '),
-                  placeOfSupply: cust?.state || quickCust.state || 'Gujarat',
+                  placeOfSupply,
                   quantity: totQty || 1,
                   rate: totQty ? formTaxable / totQty : 0,
-                  gstRate: Number(invForm.gstRate)
-                });
-                if (saved) setShowInvModal(false);
+                  gstRate: Number(invForm.gstRate),
+                  grandTotal: gstCalc.grandTotal
+                };
+                const saved = editingInvId
+                  ? await updateInvoice(editingInvId, payload)
+                  : await addInvoice(payload);
+                if (saved) {
+                  setShowInvModal(false);
+                  setEditingInvId(null);
+                }
               } finally {
                 setSaving(false);
               }
@@ -430,6 +505,16 @@ export function BillingPage() {
                 <div className="form-grid-3">
                   <input className="input" required placeholder="Company Name *" value={quickCust.companyName} onChange={(e) => setQuickCust({ ...quickCust, companyName: e.target.value })} />
                   <input className="input" placeholder="Contact Person" value={quickCust.contactPerson} onChange={(e) => setQuickCust({ ...quickCust, contactPerson: e.target.value })} />
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    pattern="\d{10}"
+                    maxLength={10}
+                    className="input mono"
+                    placeholder="Mobile (10 digits)"
+                    value={quickCust.mobile}
+                    onChange={(e) => setQuickCust({ ...quickCust, mobile: sanitizePhoneInput(e.target.value) })}
+                  />
                   <input className="input mono" placeholder="GSTIN" value={quickCust.gstNumber} onChange={(e) => setQuickCust({ ...quickCust, gstNumber: e.target.value.toUpperCase() })} />
                   <input className="input" placeholder="State (e.g. Gujarat)" value={quickCust.state} onChange={(e) => setQuickCust({ ...quickCust, state: e.target.value })} />
                 </div>
@@ -457,10 +542,18 @@ export function BillingPage() {
                 </button>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="inv-line-grid line-grid-header">
+                  <span>Description *</span>
+                  <span>HSN / SAC</span>
+                  <span>Qty</span>
+                  <span>Unit</span>
+                  <span>Rate ₹</span>
+                  <span />
+                </div>
                 {invForm.items.map((it, idx) => (
                   <div
                     key={idx}
-                    style={{ display: 'grid', gridTemplateColumns: '2fr 95px 70px 75px 115px 34px', gap: 6, alignItems: 'center' }}
+                    className="inv-line-grid"
                   >
                     <input
                       className="input"
@@ -599,7 +692,37 @@ export function BillingPage() {
           onClose={() => setPreviewInv(null)}
           footer={
             <>
-              <button type="button" className="btn btn-secondary" onClick={() => setPreviewInv(null)}>Close</button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  const target = previewInv;
+                  setPreviewInv(null);
+                  openEditInvModal(target);
+                }}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  const share = buildInvoiceShare({ inv: previewInv });
+                  openEmailShare({ to: share.email, subject: share.subject, body: share.text, fileName: share.fileName, onNotify: addToast });
+                }}
+              >
+                <Icon name="mail" size={15} /> Send Email
+              </button>
+              <button
+                type="button"
+                className="btn btn-success"
+                onClick={() => {
+                  const share = buildInvoiceShare({ inv: previewInv });
+                  openWhatsAppShare({ phone: share.phone, text: share.text, fileName: share.fileName, onNotify: addToast });
+                }}
+              >
+                <Icon name="message" size={15} /> WhatsApp
+              </button>
               <button type="button" className="btn btn-primary" onClick={() => window.print()}>
                 <Icon name="printer" size={15} /> Print / Save PDF
               </button>

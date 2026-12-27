@@ -1136,6 +1136,7 @@ export function MachinesPage() {
       {previewSrvInv && (
         <Modal
           large
+          printable
           title={`Service Invoice & Inspection Contract — ${previewSrvInv.invoiceNumber}`}
           onClose={() => setPreviewSrvInv(null)}
           footer={

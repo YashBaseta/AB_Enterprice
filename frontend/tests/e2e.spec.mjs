@@ -307,6 +307,11 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await expect(page.locator('.print-doc')).toContainText('EXT-PO-7788');
     await expect(page.locator('.print-doc')).toContainText('Scroll Compressor 5TR');
     await expect(page.locator('.print-doc')).toContainText('Thermal Expansion Valve');
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('.print-doc')).toBeVisible();
+    const printBox = await page.locator('.print-doc').boundingBox();
+    expect(printBox && printBox.height > 200 && printBox.width > 200).toBeTruthy();
+    await page.emulateMedia({ media: 'screen' });
     await page.click('.modal-header button[aria-label="Close"]');
 
     // Mobile 375px modal overflow check
@@ -374,6 +379,14 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await expect(page.locator('.print-doc')).toContainText('Net Amt:');
     await expect(page.locator('.print-doc')).toContainText('23,300.00');
     await expect(page.locator('.print-doc')).toContainText('Akshay Barot');
+
+    // Verify Print / Save PDF CSS renders visible non-blank document in print media
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('.print-doc')).toBeVisible();
+    const printBox = await page.locator('.print-doc').boundingBox();
+    expect(printBox && printBox.height > 200 && printBox.width > 200).toBeTruthy();
+    await page.emulateMedia({ media: 'screen' });
+
     await page.click('.modal-header button[aria-label="Close"]');
 
     await expect(page.locator(`tr:has-text("${uniqueClient}")`)).toBeVisible();

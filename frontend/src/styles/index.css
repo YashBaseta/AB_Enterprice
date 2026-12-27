@@ -1610,8 +1610,16 @@ body {
     background: transparent !important;
   }
 
+  .page-stage {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
   /* Hide any background page UI when a printable preview modal is open */
-  .page-content:has(.modal-backdrop-printable) > div > :not(.modal-backdrop-printable) {
+  .page-content:has(.modal-backdrop-printable) .page-stage > *:not(:has(.modal-backdrop-printable)):not(.modal-backdrop-printable),
+  .page-content:has(.modal-backdrop-printable) .page-stage > * > *:not(:has(.modal-backdrop-printable)):not(.modal-backdrop-printable),
+  .page-content:has(.modal-backdrop-printable) > div:not(.page-stage):not(:has(.modal-backdrop-printable)) {
     display: none !important;
   }
 
@@ -1624,6 +1632,7 @@ body {
     background: transparent !important;
     backdrop-filter: none !important;
     overflow: visible !important;
+    animation: none !important;
   }
 
   .modal-backdrop-printable .modal,
@@ -1639,6 +1648,9 @@ body {
     box-shadow: none !important;
     background: transparent !important;
     display: block !important;
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
   }
 
   .modal-backdrop-printable .modal-body {

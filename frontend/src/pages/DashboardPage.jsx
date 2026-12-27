@@ -3,6 +3,7 @@ import { useErp } from '../context/ErpContext';
 import { DonutBreakdown, RevenueExpenseChart, Sparkline } from '../components/Charts';
 import { Icon } from '../components/Icons';
 import { ExcelQuoteModal } from '../components/ExcelQuoteModal';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import { formatDate, formatINR, getStatusBadgeClass, isJobDelayed } from '../utils/formatters';
 import { exportAllErpToExcel } from '../utils/exportAllExcel';
 
@@ -23,6 +24,7 @@ export function DashboardPage({ onOpenQuotation }) {
   } = erp;
 
   const [showExcelModal, setShowExcelModal] = useState(false);
+  const [rowDetail, setRowDetail] = useState(null);
 
   const handleExportAllExcel = () => {
     try {
@@ -463,7 +465,34 @@ export function DashboardPage({ onOpenQuotation }) {
                   const delayed = isJobDelayed(job);
                   const pct = Math.min(100, Math.round(((job.completedQty || 0) / (job.quantity || 1)) * 100));
                   return (
-                    <tr key={job.id}>
+                    <tr
+                      key={job.id}
+                      className="clickable-row"
+                      onClick={(e) => {
+                        if (shouldIgnoreRowClick(e)) return;
+                        setRowDetail({
+                          title: `Project Details — ${job.jobNumber}`,
+                          subtitle: `${job.partName}${cust?.companyName ? ` · ${cust.companyName}` : ''}`,
+                          badge: job.status,
+                          fields: [
+                            { label: 'Job Number', value: job.jobNumber, mono: true },
+                            { label: 'Customer PO #', value: job.customerPoNumber, mono: true },
+                            { label: 'Client / Customer', value: cust?.companyName },
+                            { label: 'Site Location', value: job.siteLocation || cust?.state },
+                            { label: 'Business Vertical', value: job.businessLine },
+                            { label: 'Tonnage / Spec', value: job.rawMaterialSize || job.materialGrade },
+                            { label: 'Progress', value: `${job.completedQty || 0}/${job.quantity || 1} units (${pct}%)`, mono: true },
+                            { label: 'Target Handover', value: formatDate(job.expectedDeliveryDate), mono: true, color: delayed ? 'var(--rose)' : undefined },
+                            { label: 'Priority', value: job.priority },
+                            { label: 'Project Value', value: formatINR((job.quantity || 0) * (job.ratePerPiece || 0)), mono: true }
+                          ],
+                          notes: job.notes,
+                          actions: canAccess('jobs')
+                            ? [{ label: 'Open in Projects', variant: 'secondary', onClick: () => setActivePage('jobs') }]
+                            : []
+                        });
+                      }}
+                    >
                       <td>
                         <div className="mono" style={{ fontWeight: 700 }}>{job.jobNumber}</div>
                         <span className={`badge ${getStatusBadgeClass(job.priority)}`} style={{ fontSize: 10, padding: '1px 6px', marginTop: 2 }}>
@@ -558,6 +587,8 @@ export function DashboardPage({ onOpenQuotation }) {
           onSaved={() => setActivePage('quotations')}
         />
       )}
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

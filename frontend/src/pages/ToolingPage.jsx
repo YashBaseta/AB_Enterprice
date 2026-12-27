@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import { formatDate, formatINR } from '../utils/formatters';
 
 export function ToolingPage() {
@@ -9,6 +10,7 @@ export function ToolingPage() {
   const [tab, setTab] = useState('stock');
   const [showAdd, setShowAdd] = useState(false);
   const [showTx, setShowTx] = useState(false);
+  const [rowDetail, setRowDetail] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const [itemForm, setItemForm] = useState({
@@ -107,7 +109,29 @@ export function ToolingPage() {
               {tooling.map((t) => {
                 const low = t.stockQty <= t.minStock;
                 return (
-                  <tr key={t.id}>
+                  <tr
+                    key={t.id}
+                    className="clickable-row"
+                    onClick={(e) => {
+                      if (shouldIgnoreRowClick(e)) return;
+                      setRowDetail({
+                        title: `Tool / Refrigerant Details — ${t.id}`,
+                        subtitle: t.name,
+                        badge: low ? 'Reorder' : 'OK',
+                        badgeClass: low ? 'badge-rose' : 'badge-emerald',
+                        fields: [
+                          { label: 'Code', value: t.id, mono: true },
+                          { label: 'Tool / Consumable Name', value: t.name },
+                          { label: 'Category', value: t.category },
+                          { label: 'Specification', value: t.spec },
+                          { label: 'Balance Qty', value: `${t.stockQty} ${t.uom}`, mono: true, color: low ? 'var(--rose)' : 'var(--emerald)' },
+                          { label: 'Min Reorder Stock', value: `${t.minStock} ${t.uom}`, mono: true },
+                          { label: 'Unit Cost', value: formatINR(t.unitCost), mono: true },
+                          { label: 'Total Valuation', value: formatINR(t.stockQty * t.unitCost), mono: true, color: 'var(--accent)' }
+                        ]
+                      });
+                    }}
+                  >
                     <td className="mono">{t.id}</td>
                     <td style={{ fontWeight: 600 }}>{t.name}</td>
                     <td><span className="badge badge-neutral">{t.category}</span></td>
@@ -151,7 +175,33 @@ export function ToolingPage() {
               {toolingLogs.map((l) => {
                 const item = tooling.find((t) => t.id === l.toolingId);
                 return (
-                  <tr key={l.id}>
+                  <tr
+                    key={l.id}
+                    className="clickable-row"
+                    onClick={(e) => {
+                      if (shouldIgnoreRowClick(e)) return;
+                      const linkedJob = jobs.find((j) => j.id === l.jobId);
+                      const linkedAmc = amcContracts.find((c) => c.id === l.machineId);
+                      setRowDetail({
+                        title: `Consumable Transaction — ${l.id}`,
+                        subtitle: `${formatDate(l.date)} · ${item?.name || l.toolingId}`,
+                        badge: l.type,
+                        badgeClass: l.type === 'Purchase' ? 'badge-emerald' : 'badge-amber',
+                        fields: [
+                          { label: 'Log #', value: l.id, mono: true },
+                          { label: 'Date', value: formatDate(l.date), mono: true },
+                          { label: 'Type', value: l.type },
+                          { label: 'Item / Gas', value: item?.name || l.toolingId },
+                          { label: 'Linked Project', value: linkedJob ? `${linkedJob.jobNumber} — ${linkedJob.partName}` : l.jobId || '—' },
+                          { label: 'Linked AMC Site', value: linkedAmc ? `${linkedAmc.contractNumber} — ${linkedAmc.siteName}` : l.machineId || '—' },
+                          { label: 'Quantity', value: `${l.quantity} ${item?.uom || ''}`, mono: true },
+                          { label: 'Unit Cost', value: formatINR(l.unitCost), mono: true },
+                          { label: 'Total Cost', value: formatINR(l.quantity * l.unitCost), mono: true, color: 'var(--accent)' }
+                        ],
+                        notes: l.notes
+                      });
+                    }}
+                  >
                     <td className="mono">{l.id}</td>
                     <td className="mono">{formatDate(l.date)}</td>
                     <td><span className={`badge ${l.type === 'Purchase' ? 'badge-emerald' : 'badge-amber'}`}>{l.type}</span></td>
@@ -188,7 +238,23 @@ export function ToolingPage() {
             </thead>
             <tbody>
               {jobToolingSummary.map((r) => (
-                <tr key={r.jobId}>
+                <tr
+                  key={r.jobId}
+                  className="clickable-row"
+                  onClick={() =>
+                    setRowDetail({
+                      title: `Site Consumable Summary — ${r.jobId}`,
+                      subtitle: r.job?.partName || r.jobId,
+                      fields: [
+                        { label: 'Job #', value: r.jobId, mono: true },
+                        { label: 'Project / Site Scope', value: r.job?.partName || '—' },
+                        { label: 'Site Location', value: r.job?.siteLocation || '—' },
+                        { label: 'Items Issued (Qty)', value: String(r.qty), mono: true },
+                        { label: 'Total Consumable Cost', value: formatINR(r.cost), mono: true, color: 'var(--accent)' }
+                      ]
+                    })
+                  }
+                >
                   <td className="mono" style={{ fontWeight: 600 }}>{r.jobId}</td>
                   <td>{r.job?.partName || '—'}</td>
                   <td className="text-right mono">{r.qty}</td>
@@ -353,6 +419,8 @@ export function ToolingPage() {
           </form>
         </Modal>
       )}
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { BrandLogo } from '../components/BrandLogo';
 import { ComboInput } from '../components/ComboInput';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import { COMPANY_INFO, formatDate, formatINR, formatINRDecimal } from '../utils/formatters';
 import { parseDispatchUploadFile } from '../utils/dispatchImport';
 import { buildChallanShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
@@ -62,6 +63,7 @@ export function DispatchPage() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deletingDc, setDeletingDc] = useState(false);
   const [previewDc, setPreviewDc] = useState(null);
+  const [rowDetail, setRowDetail] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const fileInputRef = useRef(null);
@@ -337,7 +339,45 @@ export function DispatchPage() {
                   ? dcItems.reduce((sum, it) => sum + Number(it.qty || 0), 0)
                   : Number(d.dispatchQty || 0);
               return (
-                <tr key={d.id}>
+                <tr
+                  key={d.id}
+                  className="clickable-row"
+                  onClick={(e) => {
+                    if (shouldIgnoreRowClick(e)) return;
+                    const effectiveItems = getEffectiveDcItems(d, job);
+                    const totalEst = effectiveItems.reduce((s, it) => s + Number(it.qty || 0) * Number(it.rate || 0), 0);
+                    setRowDetail({
+                      title: `Delivery Challan Details — ${d.challanNumber}`,
+                      subtitle: `${d.dispatchNumber} · ${formatDate(d.date)}`,
+                      fields: [
+                        { label: 'Dispatch #', value: d.dispatchNumber, mono: true },
+                        { label: 'Challan #', value: d.challanNumber, mono: true },
+                        { label: 'Date', value: formatDate(d.date), mono: true },
+                        { label: 'Customer / Consignee', value: cust?.companyName || d.customerName },
+                        { label: 'Job Order / Ref', value: d.jobId || d.jobReference, mono: true },
+                        { label: 'Total Quantity', value: String(totalQty), mono: true },
+                        { label: 'Transporter / Courier', value: d.transporter },
+                        { label: 'Vehicle Number', value: d.vehicleNumber, mono: true },
+                        { label: 'E-Way Bill Ref', value: d.ewayBillNumber || 'N/A', mono: true },
+                        { label: 'Estimated Value', value: formatINRDecimal(totalEst), mono: true, color: 'var(--accent)' }
+                      ],
+                      itemsTitle: `Dispatched Material Items (${effectiveItems.length})`,
+                      itemColumns: [
+                        { key: 'itemName', label: 'Material / Description' },
+                        { key: 'size', label: 'Size / Model', mono: true },
+                        { key: 'qty', label: 'Qty', align: 'right', mono: true, render: (r) => `${r.qty} ${r.unit || 'NOS'}` },
+                        { key: 'rate', label: 'Rate', align: 'right', mono: true, render: (r) => formatINRDecimal(r.rate) },
+                        { key: 'amount', label: 'Amount', align: 'right', mono: true, render: (r) => formatINRDecimal(Number(r.qty || 0) * Number(r.rate || 0)) }
+                      ],
+                      items: effectiveItems,
+                      notes: d.notes,
+                      actions: [
+                        { label: 'Edit Challan', variant: 'secondary', onClick: () => openEditModal(d) },
+                        { label: 'Open Challan PDF', variant: 'primary', onClick: () => setPreviewDc(d) }
+                      ]
+                    });
+                  }}
+                >
                   <td>
                     <div className="mono" style={{ fontWeight: 700 }}>{d.dispatchNumber}</div>
                     <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{d.challanNumber}</div>
@@ -695,6 +735,7 @@ export function DispatchPage() {
         <Modal
           large
           printable
+          printTitle={previewDc.challanNumber || previewDc.dispatchNumber}
           title={`Delivery Challan — ${previewDc.challanNumber}`}
           onClose={() => setPreviewDc(null)}
           footer={
@@ -856,6 +897,8 @@ export function DispatchPage() {
           </p>
         </Modal>
       )}
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

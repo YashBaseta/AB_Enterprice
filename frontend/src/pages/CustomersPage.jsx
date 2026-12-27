@@ -4,6 +4,7 @@ import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { GstLookupField } from '../components/GstLookupField';
 import { GstComparisonModal } from '../components/GstComparisonModal';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import {
   formatDate,
   formatINR,
@@ -53,6 +54,7 @@ export function CustomersPage({ onCreateJobForCustomer }) {
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(null);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [rowDetail, setRowDetail] = useState(null);
   const [saving, setSaving] = useState(false);
   const [fetchingSearchGst, setFetchingSearchGst] = useState(false);
   const [gstCompareData, setGstCompareData] = useState(null);
@@ -288,7 +290,41 @@ export function CustomersPage({ onCreateJobForCustomer }) {
               {filtered.map((c) => {
                 const m = customerMetrics[c.id] || { totalOrders: 0, totalBilling: 0, outstanding: 0 };
                 return (
-                  <tr key={c.id}>
+                  <tr
+                    key={c.id}
+                    className="clickable-row"
+                    onClick={(e) => {
+                      if (shouldIgnoreRowClick(e)) return;
+                      setRowDetail({
+                        title: `Customer Details — ${c.customerCode}`,
+                        subtitle: c.companyName,
+                        badge: c.status,
+                        fields: [
+                          { label: 'Customer Code', value: c.customerCode, mono: true },
+                          { label: 'Company Name', value: c.companyName },
+                          { label: 'Contact Person', value: c.contactPerson },
+                          { label: 'Mobile No.', value: c.mobile, mono: true },
+                          { label: 'WhatsApp', value: c.whatsapp, mono: true },
+                          { label: 'Email Address', value: c.email },
+                          { label: 'GSTIN', value: c.gstNumber, mono: true },
+                          { label: 'State', value: `${c.state || ''}${c.stateCode ? ` (${c.stateCode})` : ''}` },
+                          { label: 'GST Legal Name', value: c.legalName || c.gstDetails?.legalName },
+                          { label: 'GST Trade Name', value: c.tradeName || c.gstDetails?.tradeName },
+                          { label: 'GST Reg. Status', value: c.registrationStatus || c.gstDetails?.registrationStatus },
+                          { label: 'Total Orders', value: String(m.totalOrders), mono: true },
+                          { label: 'Total Billing', value: formatINR(m.totalBilling), mono: true },
+                          { label: 'Outstanding', value: formatINR(m.outstanding), mono: true, color: m.outstanding > 0 ? 'var(--rose)' : 'var(--emerald)' },
+                          { label: 'Billing / Site Address', value: c.address || c.businessAddress, full: true }
+                        ],
+                        notes: c.notes,
+                        actions: [
+                          { label: 'History', variant: 'secondary', onClick: () => setSelectedCustomer(c) },
+                          { label: 'Edit Customer', variant: 'secondary', onClick: () => openEdit(c) },
+                          { label: '+ New Job', variant: 'primary', onClick: () => onCreateJobForCustomer(c.id) }
+                        ]
+                      });
+                    }}
+                  >
                     <td className="mono" style={{ fontWeight: 600 }}>
                       {c.customerCode}
                     </td>
@@ -680,6 +716,8 @@ export function CustomersPage({ onCreateJobForCustomer }) {
           addToast('Applied selected GST portal details to form. Review and save to persist.', 'success');
         }}
       />
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

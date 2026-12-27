@@ -14,6 +14,7 @@ import {
 } from '../utils/formatters';
 import { ComboInput } from '../components/ComboInput';
 import { BrandLogo } from '../components/BrandLogo';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import { buildServiceInvoiceShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
 
 const SERVICE_INV_DEFAULTS = {
@@ -68,6 +69,7 @@ export function MachinesPage() {
   const [showSrvInvModal, setShowSrvInvModal] = useState(false);
   const [editingSrvInvId, setEditingSrvInvId] = useState(null);
   const [previewSrvInv, setPreviewSrvInv] = useState(null);
+  const [rowDetail, setRowDetail] = useState(null);
   const [pendingDeleteSrvInv, setPendingDeleteSrvInv] = useState(null);
   const [saving, setSaving] = useState(false);
   const [completingSrvId, setCompletingSrvId] = useState(null);
@@ -455,7 +457,28 @@ export function MachinesPage() {
               {serviceLogs.map((r) => {
                 const amc = amcContracts.find((c) => c.id === r.contractId);
                 return (
-                  <tr key={r.id}>
+                  <tr
+                    key={r.id}
+                    className="clickable-row"
+                    onClick={(e) => {
+                      if (shouldIgnoreRowClick(e)) return;
+                      setRowDetail({
+                        title: `Service Call Details — ${r.id}`,
+                        subtitle: `${formatDate(r.date)} · ${amc?.siteName || r.contractId}`,
+                        badge: r.status,
+                        fields: [
+                          { label: 'Call #', value: r.id, mono: true },
+                          { label: 'Date', value: formatDate(r.date), mono: true },
+                          { label: 'AMC Contract', value: amc ? `${amc.contractNumber} — ${amc.siteName}` : r.contractId },
+                          { label: 'Call Type', value: r.type },
+                          { label: 'Technician', value: r.technician },
+                          { label: 'Service Time', value: `${r.downtimeHours || 0} hrs`, mono: true },
+                          { label: 'Spares / Gas Cost', value: formatINR(r.cost), mono: true }
+                        ],
+                        notes: r.description
+                      });
+                    }}
+                  >
                     <td className="mono">{r.id}</td>
                     <td className="mono">{formatDate(r.date)}</td>
                     <td>{amc?.siteName || r.contractId}</td>
@@ -530,7 +553,46 @@ export function MachinesPage() {
                 const itemsList = Array.isArray(inv.items) ? inv.items : [];
                 const totals = computeSrvInvTotals(inv);
                 return (
-                  <tr key={inv.id}>
+                  <tr
+                    key={inv.id}
+                    className="clickable-row"
+                    onClick={(e) => {
+                      if (shouldIgnoreRowClick(e)) return;
+                      setRowDetail({
+                        title: `Service Invoice Details — ${inv.invoiceNumber}`,
+                        subtitle: `${cust?.companyName || inv.customerName || '—'}${inv.location ? ` · ${inv.location}` : ''}`,
+                        badge: inv.status || 'Sent',
+                        fields: [
+                          { label: 'Invoice #', value: inv.invoiceNumber, mono: true },
+                          { label: 'Date', value: formatSlashDate(inv.date), mono: true },
+                          { label: 'TO (Customer)', value: cust?.companyName || inv.customerName },
+                          { label: 'Location', value: inv.location },
+                          { label: 'Customer GSTIN', value: inv.gstin || cust?.gstNumber, mono: true },
+                          { label: 'Kind ATTN', value: inv.kindAttn || cust?.contactPerson },
+                          { label: 'Contract Period', value: `${formatSlashDate(inv.periodFrom)} → ${formatSlashDate(inv.periodTo)}`, mono: true },
+                          { label: 'Signatory', value: `${inv.signatoryName || 'Akshay Barot'} (${inv.signatoryMobile || '7383172631'})` },
+                          { label: 'Total Amount', value: formatINRDecimal(totals.totalAmount), mono: true },
+                          { label: 'Net Amt', value: formatINRDecimal(totals.netAmount), mono: true, color: 'var(--accent)' },
+                          { label: 'Address', value: inv.address || cust?.address, full: true },
+                          { label: 'Subject', value: inv.subject, full: true }
+                        ],
+                        itemsTitle: `Equipment Annexure (${itemsList.length})`,
+                        itemColumns: [
+                          { key: 'mcDetail', label: 'M/C Detail' },
+                          { key: 'serialMake', label: 'S.NO / Make', mono: true },
+                          { key: 'qty', label: 'Qty', align: 'right', mono: true },
+                          { key: 'rate', label: 'Rate', align: 'right', mono: true, render: (r) => formatINRDecimal(r.rate) },
+                          { key: 'amount', label: 'Amount', align: 'right', mono: true, render: (r) => formatINRDecimal(Number(r.qty || 0) * Number(r.rate || 0)) }
+                        ],
+                        items: itemsList,
+                        notes: [inv.contractCovers, inv.exclusions, inv.closingNote].filter(Boolean).join('\n\n'),
+                        actions: [
+                          { label: 'Edit Service Invoice', variant: 'secondary', onClick: () => openEditServiceInvoiceModal(inv) },
+                          { label: 'Open Contract PDF', variant: 'primary', onClick: () => setPreviewSrvInv(inv) }
+                        ]
+                      });
+                    }}
+                  >
                     <td className="mono" style={{ fontWeight: 700 }}>{inv.invoiceNumber}</td>
                     <td className="mono">{formatSlashDate(inv.date)}</td>
                     <td>
@@ -1137,6 +1199,7 @@ export function MachinesPage() {
         <Modal
           large
           printable
+          printTitle={previewSrvInv.invoiceNumber}
           title={`Service Invoice & Inspection Contract — ${previewSrvInv.invoiceNumber}`}
           onClose={() => setPreviewSrvInv(null)}
           footer={
@@ -1401,6 +1464,8 @@ export function MachinesPage() {
           </p>
         </Modal>
       )}
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

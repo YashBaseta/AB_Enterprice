@@ -109,24 +109,24 @@ const DEFAULT_ROLES = [
   {
     id: 'role-owner',
     name: 'Owner / Admin',
-    description: 'Full visibility over HVAC projects, AMC, GST billing, P&L & access control',
+    description: 'Full visibility over HVAC projects, AMC, GST billing, procurement, P&L & access control',
     permissions: [
       'dashboard', 'customers', 'quotations', 'jobs', 'production', 'machines',
-      'dispatch', 'materials', 'tooling', 'suppliers', 'billing',
-      'expenses', 'reports', 'users'
+      'material_requests', 'dispatch', 'materials', 'tooling', 'suppliers', 'procurement',
+      'billing', 'expenses', 'reports', 'users'
     ]
   },
   {
     id: 'role-supervisor',
     name: 'Project & Site Engineer',
-    description: 'Project planning, technician site logs, AMC schedules & dispatch',
-    permissions: ['dashboard', 'customers', 'quotations', 'jobs', 'production', 'machines', 'dispatch', 'materials', 'tooling', 'reports']
+    description: 'Project planning, technician site logs, material requests, AMC schedules & dispatch',
+    permissions: ['dashboard', 'customers', 'quotations', 'jobs', 'production', 'machines', 'material_requests', 'dispatch', 'materials', 'tooling', 'reports']
   },
   {
     id: 'role-store',
     name: 'Store Manager',
     description: 'HVAC unit & pipe inventory, refrigerant/tools issue, suppliers & GRN',
-    permissions: ['dashboard', 'jobs', 'materials', 'tooling', 'suppliers', 'dispatch', 'reports']
+    permissions: ['dashboard', 'jobs', 'material_requests', 'materials', 'tooling', 'suppliers', 'dispatch', 'reports']
   },
   {
     id: 'role-accounts',
@@ -137,8 +137,8 @@ const DEFAULT_ROLES = [
   {
     id: 'role-operator',
     name: 'HVAC Technician',
-    description: 'Daily site installation/service logs & AMC PM visits',
-    permissions: ['jobs', 'production', 'machines']
+    description: 'Daily site installation/service logs, AMC PM visits & site material requests',
+    permissions: ['jobs', 'production', 'machines', 'material_requests']
   }
 ];
 
@@ -159,6 +159,17 @@ async function initDatabase() {
     await pool.query(
       `UPDATE roles SET permissions = permissions - 'quality' WHERE permissions ? 'quality'`
     );
+    const ownerPermRes = await pool.query('SELECT permissions FROM roles WHERE id = $1', ['role-owner']);
+    const ownerPerms = ownerPermRes.rows[0]?.permissions || [];
+    if (!ownerPerms.includes('procurement')) {
+      for (const defRole of DEFAULT_ROLES) {
+        const resRole = await pool.query('SELECT permissions FROM roles WHERE id = $1', [defRole.id]);
+        if (!resRole.rows[0]) continue;
+        const current = Array.isArray(resRole.rows[0].permissions) ? resRole.rows[0].permissions : [];
+        const merged = Array.from(new Set([...current, ...defRole.permissions.filter((p) => p === 'material_requests' || p === 'procurement')]));
+        await pool.query('UPDATE roles SET permissions = $1 WHERE id = $2', [JSON.stringify(merged), defRole.id]);
+      }
+    }
   }
 
   const userRes = await pool.query('SELECT COUNT(*)::int AS cnt FROM users');

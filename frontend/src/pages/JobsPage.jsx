@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
+import { ComboInput } from '../components/ComboInput';
 import { StatusDropdown } from '../components/StatusDropdown';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import {
   formatDate,
   formatINR,
@@ -20,6 +22,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
     jobs,
     customers,
     amcContracts,
+    users,
     addCustomer,
     addJob,
     updateJob,
@@ -38,6 +41,9 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState(null);
+  const [assignTarget, setAssignTarget] = useState(null);
+  const [assignTechName, setAssignTechName] = useState('');
+  const [rowDetail, setRowDetail] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deletingJob, setDeletingJob] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -74,9 +80,20 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
     expectedDeliveryDate: '2026-12-24',
     priority: 'Normal',
     status: 'PO Received',
+    assignedTechnician: '',
     specialInstructions: '',
     attachmentName: ''
   });
+
+  const technicianOptions = useMemo(
+    () => (users || []).filter((u) => u.status === 'Active').map((u) => u.name).filter(Boolean),
+    [users]
+  );
+
+  const openAssignModal = (job) => {
+    setAssignTarget(job);
+    setAssignTechName(job.assignedTechnician || technicianOptions[0] || '');
+  };
 
   useEffect(() => {
     if (preselectedCustomerId) {
@@ -117,6 +134,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
         (j.siteLocation || '').toLowerCase().includes(q) ||
         j.drawingNumber.toLowerCase().includes(q) ||
         j.customerPoNumber.toLowerCase().includes(q) ||
+        (j.assignedTechnician || '').toLowerCase().includes(q) ||
         (cust?.companyName || '').toLowerCase().includes(q)
       );
     });
@@ -160,6 +178,10 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
         .map((s) => s.trim())
         .filter(Boolean);
 
+      const techName = String(jobForm.assignedTechnician || '').trim();
+      const matchedTechUser = (users || []).find(
+        (u) => u.name.trim().toLowerCase() === techName.toLowerCase() || u.username.trim().toLowerCase() === techName.toLowerCase()
+      );
       const saved = await addJob({
         customerId: targetCustomerId,
         customerPoNumber: jobForm.customerPoNumber,
@@ -181,6 +203,8 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
         expectedDeliveryDate: jobForm.expectedDeliveryDate,
         priority: jobForm.priority,
         status: jobForm.status,
+        assignedTechnician: techName,
+        assignedTechnicianId: matchedTechUser?.id || '',
         specialInstructions: jobForm.specialInstructions,
         attachments: jobForm.attachmentName ? [jobForm.attachmentName] : []
       });
@@ -296,7 +320,40 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                 const delayed = isJobDelayed(j);
                 const pct = Math.min(100, Math.round(((j.completedQty || 0) / (j.quantity || 1)) * 100));
                 return (
-                  <tr key={j.id}>
+                  <tr
+                    key={j.id}
+                    className="clickable-row"
+                    onClick={(e) => {
+                      if (shouldIgnoreRowClick(e)) return;
+                      const linkedAmc = amcContracts.find((a) => a.id === j.machineId);
+                      setRowDetail({
+                        title: `Project / Job Details — ${j.jobNumber}`,
+                        subtitle: `${j.partName}${cust?.companyName ? ` · ${cust.companyName}` : ''}`,
+                        badge: j.status,
+                        fields: [
+                          { label: 'Job Number', value: j.jobNumber, mono: true },
+                          { label: 'Customer PO #', value: j.customerPoNumber, mono: true },
+                          { label: 'Customer', value: cust?.companyName },
+                          { label: 'Site Location', value: j.siteLocation || cust?.state },
+                          { label: 'Business Vertical', value: j.businessLine },
+                          { label: 'Tonnage / Equipment Spec', value: j.rawMaterialSize || j.materialGrade },
+                          { label: 'Drawing / Spec Ref', value: j.drawingNumber, mono: true },
+                          { label: 'Priority', value: j.priority },
+                          { label: 'Assigned Technician', value: j.assignedTechnician || 'Unassigned' },
+                          { label: 'Progress', value: `${j.completedQty || 0} / ${j.quantity || 1} units (${pct}%) · Rework: ${j.rejectedQty || 0}`, mono: true },
+                          { label: 'Target Handover', value: `${formatDate(j.expectedDeliveryDate)}${delayed ? ' (DELAYED)' : ''}`, mono: true, color: delayed ? 'var(--rose)' : undefined },
+                          { label: 'Rate Per Unit', value: formatINR(j.ratePerPiece), mono: true },
+                          { label: 'Total Project Value', value: formatINR((j.quantity || 0) * (j.ratePerPiece || 0)), mono: true, color: 'var(--accent)' },
+                          { label: 'Linked AMC', value: linkedAmc ? `${linkedAmc.contractNumber} — ${linkedAmc.siteName}` : '—', full: true }
+                        ],
+                        notes: j.notes,
+                        actions: [
+                          { label: 'Assign Technician', variant: 'secondary', onClick: () => openAssignModal(j) },
+                          { label: 'Manage Project / Job', variant: 'primary', onClick: () => setSelectedJobId(j.id) }
+                        ]
+                      });
+                    }}
+                  >
                     <td>
                       <div className="mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{j.jobNumber}</div>
                       <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>PO: {j.customerPoNumber}</div>
@@ -306,6 +363,11 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                       <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                         {cust?.companyName} · <span style={{ color: 'var(--text-muted)' }}>{j.siteLocation || cust?.state}</span>
                       </div>
+                      {j.assignedTechnician && (
+                        <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600, marginTop: 2 }}>
+                          Technician: {j.assignedTechnician}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <div style={{ fontSize: 12.5, fontWeight: 500 }}>{j.businessLine}</div>
@@ -340,7 +402,10 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                       />
                     </td>
                     <td className="text-right">
-                      <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end' }}>
+                      <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                        <button type="button" className="btn btn-outline-accent btn-sm" onClick={() => openAssignModal(j)}>
+                          {j.assignedTechnician ? 'Reassign Tech' : 'Assign Tech'}
+                        </button>
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedJobId(j.id)}>
                           Manage
                         </button>
@@ -520,6 +585,16 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                 {JOB_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
+            <div className="form-group">
+              <label className="form-label">Assign Technician / Lead Engineer</label>
+              <ComboInput
+                value={jobForm.assignedTechnician}
+                onChange={(val) => setJobForm({ ...jobForm, assignedTechnician: val })}
+                options={technicianOptions}
+                placeholder="Select or enter technician name..."
+                ariaLabel="Toggle Technician options"
+              />
+            </div>
             <div className="form-group full">
               <label className="form-label">Execution Stages (one per line)</label>
               <textarea rows={3} className="textarea mono" value={jobForm.operationsText} onChange={(e) => setJobForm({ ...jobForm, operationsText: e.target.value })} />
@@ -544,18 +619,23 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
           onClose={() => setSelectedJobId(null)}
           footer={
             <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>Update Status:</span>
-                <select
-                  className="select"
-                  style={{ width: 'auto' }}
-                  value={selectedJob.status}
-                  onChange={(e) => updateJob(selectedJob.id, { status: e.target.value })}
-                >
-                  {JOB_STATUSES.map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>Update Status:</span>
+                  <select
+                    className="select"
+                    style={{ width: 'auto' }}
+                    value={selectedJob.status}
+                    onChange={(e) => updateJob(selectedJob.id, { status: e.target.value })}
+                  >
+                    {JOB_STATUSES.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+                <button type="button" className="btn btn-outline-accent btn-sm" onClick={() => openAssignModal(selectedJob)}>
+                  {selectedJob.assignedTechnician ? `Tech: ${selectedJob.assignedTechnician}` : '+ Assign Technician'}
+                </button>
               </div>
               <button type="button" className="btn btn-primary" onClick={() => setSelectedJobId(null)}>
                 Done
@@ -595,6 +675,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                     <div><strong>PO #:</strong> <span className="mono">{selectedJob.customerPoNumber}</span></div>
                     <div><strong>System Spec:</strong> {selectedJob.materialGrade}{selectedJob.rawMaterialSize ? ` (${selectedJob.rawMaterialSize})` : ''}</div>
                     <div><strong>Start / Due:</strong> {formatDate(selectedJob.startDate)} → {formatDate(selectedJob.expectedDeliveryDate)}</div>
+                    <div><strong>Assigned Technician:</strong> {selectedJob.assignedTechnician || 'Unassigned'}</div>
                   </div>
                   {selectedJob.specialInstructions && (
                     <div style={{ marginTop: 8, color: 'var(--amber)' }}>
@@ -657,6 +738,65 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
         </Modal>
       )}
 
+      {assignTarget && (
+        <Modal
+          title={`Assign Technician — ${assignTarget.jobNumber}`}
+          onClose={() => setAssignTarget(null)}
+          footer={
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => setAssignTarget(null)}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="assign-tech-form"
+                className="btn btn-primary"
+                disabled={saving}
+              >
+                {saving ? 'Saving...' : 'Save Assignment'}
+              </button>
+            </>
+          }
+        >
+          <form
+            id="assign-tech-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (saving) return;
+              setSaving(true);
+              try {
+                const techName = String(assignTechName || '').trim();
+                const matchedTechUser = (users || []).find(
+                  (u) => u.name.trim().toLowerCase() === techName.toLowerCase() || u.username.trim().toLowerCase() === techName.toLowerCase()
+                );
+                const saved = await updateJob(assignTarget.id, {
+                  assignedTechnician: techName,
+                  assignedTechnicianId: matchedTechUser?.id || ''
+                });
+                if (saved) setAssignTarget(null);
+              } finally {
+                setSaving(false);
+              }
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+          >
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+              Assign a Technician / Lead Engineer to <strong className="mono">{assignTarget.jobNumber}</strong> ({assignTarget.partName}). This will appear under <strong>Site Work &amp; Service Log → Technician Assignments</strong>.
+            </div>
+            <div className="form-group">
+              <label className="form-label">Technician / Engineer Name</label>
+              <ComboInput
+                value={assignTechName}
+                onChange={setAssignTechName}
+                options={technicianOptions}
+                placeholder="Select team member or type technician name..."
+                ariaLabel="Toggle Technician options"
+              />
+            </div>
+          </form>
+        </Modal>
+      )}
+
       {deleteTarget && (
         <Modal
           title={`Delete Project / Job — ${deleteTarget.jobNumber}`}
@@ -696,6 +836,8 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
           </p>
         </Modal>
       )}
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

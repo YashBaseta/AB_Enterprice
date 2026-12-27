@@ -64,6 +64,23 @@ export function Icon({ name, size = 18, className = '' }) {
           <path d="M8 9h8M8 13h5" />
         </svg>
       );
+    case 'material_requests':
+      return (
+        <svg {...props}>
+          <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+          <rect x="9" y="3" width="6" height="4" rx="1" />
+          <line x1="9" y1="12" x2="15" y2="12" />
+          <line x1="9" y1="16" x2="13" y2="16" />
+        </svg>
+      );
+    case 'procurement':
+      return (
+        <svg {...props}>
+          <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+          <line x1="3" y1="6" x2="21" y2="6" />
+          <path d="M16 10a4 4 0 0 1-8 0" />
+        </svg>
+      );
     case 'dispatch':
       return (
         <svg {...props}>

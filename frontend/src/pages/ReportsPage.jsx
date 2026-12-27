@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
+import { RowDetailModal } from '../components/RowDetailModal';
 import { downloadCSV, formatDate, formatINR, isJobDelayed, todayISO } from '../utils/formatters';
+import { printWithDocumentTitle } from '../utils/shareDocument';
 
 const REPORT_TYPES = [
   { id: 'customer_jobs', label: 'Client-wise HVAC Projects' },
@@ -37,6 +39,7 @@ export function ReportsPage() {
   } = useErp();
 
   const [selectedReport, setSelectedReport] = useState('customer_jobs');
+  const [rowDetail, setRowDetail] = useState(null);
 
   const reportData = useMemo(() => {
     switch (selectedReport) {
@@ -183,7 +186,11 @@ export function ReportsPage() {
           >
             <Icon name="download" size={16} /> Export Excel (CSV)
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => window.print()}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => printWithDocumentTitle(`${reportData.title || 'AB-ENTERPRISE-Report'}-${todayISO()}`)}
+          >
             <Icon name="printer" size={16} /> Export PDF / Print
           </button>
         </div>
@@ -222,7 +229,25 @@ export function ReportsPage() {
             </thead>
             <tbody>
               {reportData.rows.map((row, idx) => (
-                <tr key={idx}>
+                <tr
+                  key={idx}
+                  className="clickable-row"
+                  onClick={() =>
+                    setRowDetail({
+                      title: `${reportData.title} — Row #${idx + 1}`,
+                      subtitle: `Generated ${formatDate(todayISO())}`,
+                      fields: reportData.headers.map((h, hIdx) => {
+                        const val = row[hIdx];
+                        const isMoney = h.includes('(₹)');
+                        return {
+                          label: h,
+                          value: isMoney ? formatINR(val) : String(val ?? '—'),
+                          mono: typeof val === 'number' || isMoney
+                        };
+                      })
+                    })
+                  }
+                >
                   {row.map((cell, cIdx) => {
                     const header = reportData.headers[cIdx] || '';
                     const isMoney = header.includes('(₹)');
@@ -245,6 +270,8 @@ export function ReportsPage() {
           </table>
         </div>
       </div>
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

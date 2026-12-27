@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { BrandLogo } from '../components/BrandLogo';
 import { ComboInput } from '../components/ComboInput';
 import { ExcelQuoteModal } from '../components/ExcelQuoteModal';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import {
   COMPANY_INFO,
   computeGstSplit,
@@ -13,6 +14,7 @@ import {
   formatINRDecimal,
   getStatusBadgeClass,
   HVAC_BUSINESS_LINES,
+  mapBoqItemsToInvoiceItems,
   sanitizePhoneInput
 } from '../utils/formatters';
 import { buildQuotationShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
@@ -36,15 +38,17 @@ function createEmptyLine(businessLine) {
   return { ...EMPTY_LINE };
 }
 
-export function QuotationsPage({ launchMode, onClearLaunchMode }) {
+export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling }) {
   const {
     quotations,
     customers,
+    invoices,
     addCustomer,
     addQuotation,
     updateQuotation,
     updateQuotationStatus,
     convertQuotationToJob,
+    addInvoice,
     addToast,
     setActivePage
   } = useErp();
@@ -55,6 +59,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
   const [editingQtnId, setEditingQtnId] = useState(null);
   const [showExcelModal, setShowExcelModal] = useState(false);
   const [previewQtn, setPreviewQtn] = useState(null);
+  const [rowDetail, setRowDetail] = useState(null);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState(null);
 
@@ -85,6 +90,51 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
   });
 
   const [form, setForm] = useState(() => buildDefaultForm());
+
+  const handleConvertToProforma = async (qtn) => {
+    if (!qtn || busyId === qtn.id) return;
+    if (!qtn.customerId) {
+      addToast('Please assign a Customer to this quotation before converting to a Proforma Invoice.', 'warning');
+      return;
+    }
+    setBusyId(qtn.id);
+    try {
+      const cust = customers.find((c) => c.id === qtn.customerId);
+      const placeOfSupply = cust?.state || 'Gujarat';
+      const gstRate = Number(qtn.gstRate ?? 18);
+      const cleanItems = mapBoqItemsToInvoiceItems(qtn.items, {
+        discountPercent: qtn.discountPercent || 0,
+        gstRate,
+        fallbackDescription: qtn.partName || 'HVAC Scope',
+        fallbackQty: qtn.quantity || 1,
+        fallbackRate: qtn.rate || 0
+      });
+      const taxable = cleanItems.reduce((s, it) => s + it.qty * it.rate, 0);
+      const totQty = cleanItems.reduce((s, it) => s + it.qty, 0);
+      const gstCalc = computeGstSplit(taxable, placeOfSupply, gstRate, true);
+
+      const created = await addInvoice({
+        docType: 'Proforma',
+        customerId: qtn.customerId,
+        jobId: qtn.convertedJobId || '',
+        referenceNo: qtn.quotationNumber || '',
+        dueDate: qtn.validUntil || '',
+        placeOfSupply,
+        items: cleanItems,
+        description: cleanItems.map((i) => i.description).join(', '),
+        quantity: totQty || 1,
+        rate: totQty ? taxable / totQty : 0,
+        gstRate,
+        grandTotal: gstCalc.grandTotal
+      });
+      if (created) {
+        if (onOpenBilling) onOpenBilling('proforma');
+        else setActivePage('billing');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const openCreateModal = () => {
     setEditingQtnId(null);
@@ -384,8 +434,55 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
               {filtered.map((qtn) => {
                 const t = calcTotals(qtn);
                 const lineCount = qtn.items?.length || 1;
+                const linkedProforma = (invoices || []).find(
+                  (inv) =>
+                    inv.docType === 'Proforma' &&
+                    (inv.referenceNo === qtn.quotationNumber || (qtn.convertedJobId && inv.jobId === qtn.convertedJobId))
+                );
+                const qtnItems = Array.isArray(qtn.items) && qtn.items.length > 0
+                  ? qtn.items
+                  : [{ section: 'BOQ', description: qtn.partName, size: '-', qty: qtn.quantity || 1, unit: 'NOS', supplyRate: qtn.unitRate || 0, instaRate: 0 }];
                 return (
-                  <tr key={qtn.id}>
+                  <tr
+                    key={qtn.id}
+                    className="clickable-row"
+                    onClick={(e) => {
+                      if (shouldIgnoreRowClick(e)) return;
+                      setRowDetail({
+                        title: `Quotation Details — ${qtn.quotationNumber}`,
+                        subtitle: `${qtn.partName} · ${t.cust?.companyName || 'Unassigned Customer'}`,
+                        badge: qtn.status,
+                        fields: [
+                          { label: 'Quotation #', value: qtn.quotationNumber, mono: true },
+                          { label: 'Date / Valid Until', value: `${formatDate(qtn.date)} · Valid: ${formatDate(qtn.validUntil)}`, mono: true },
+                          { label: 'Customer', value: t.cust?.companyName || 'Unassigned Customer' },
+                          { label: 'Site Name & Location', value: qtn.siteName || t.cust?.state },
+                          { label: 'Business Vertical', value: qtn.businessLine || 'HVAC Project' },
+                          { label: 'Design / System Spec', value: qtn.drawingNumber },
+                          { label: 'Taxable Amount', value: formatINRDecimal(t.taxable), mono: true },
+                          { label: `GST (${qtn.gstRate ?? 18}%)`, value: formatINRDecimal(t.totalTax), mono: true },
+                          { label: 'Grand Total (Incl. GST)', value: formatINRDecimal(t.grandTotal), mono: true, color: 'var(--accent)' },
+                          { label: 'Converted Job', value: qtn.convertedJobId || 'Not Converted', mono: true }
+                        ],
+                        itemsTitle: `BOQ Line Items (${qtnItems.length})`,
+                        itemColumns: [
+                          { key: 'section', label: 'Section' },
+                          { key: 'description', label: 'Description' },
+                          { key: 'size', label: 'Capacity / Size', mono: true },
+                          { key: 'qty', label: 'Qty', align: 'right', mono: true, render: (r) => `${r.qty} ${r.unit || 'NOS'}` },
+                          { key: 'supplyRate', label: 'Supply', align: 'right', mono: true, render: (r) => formatINRDecimal(r.supplyRate) },
+                          { key: 'instaRate', label: 'Install', align: 'right', mono: true, render: (r) => formatINRDecimal(r.instaRate) }
+                        ],
+                        items: qtnItems,
+                        notes: qtn.terms || qtn.notes,
+                        actions: [
+                          { label: 'Edit Quotation', variant: 'secondary', onClick: () => openEditModal(qtn) },
+                          { label: 'Convert → Proforma', variant: 'secondary', onClick: () => handleConvertToProforma(qtn) },
+                          { label: 'Open Quote PDF', variant: 'primary', onClick: () => setPreviewQtn(qtn) }
+                        ]
+                      });
+                    }}
+                  >
                     <td>
                       <div className="mono" style={{ fontWeight: 600 }}>{qtn.quotationNumber}</div>
                       <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Valid: {formatDate(qtn.validUntil)}</div>
@@ -411,6 +508,11 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                           → {qtn.convertedJobId}
                         </div>
                       )}
+                      {linkedProforma && (
+                        <div className="mono" style={{ fontSize: 11, color: 'var(--emerald)', marginTop: 2 }}>
+                          → {linkedProforma.id || `PI-${linkedProforma.invoiceNumber}`}
+                        </div>
+                      )}
                     </td>
                     <td className="text-right">
                       <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -419,6 +521,14 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
                         </button>
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPreviewQtn(qtn)}>
                           Quote PDF
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline-accent btn-sm"
+                          disabled={busyId === qtn.id}
+                          onClick={() => handleConvertToProforma(qtn)}
+                        >
+                          {busyId === qtn.id ? 'Converting...' : 'Convert → Proforma'}
                         </button>
                         {qtn.status === 'Draft' && (
                           <button
@@ -785,6 +895,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
         <Modal
           large
           printable
+          printTitle={previewQtn.quotationNumber}
           title={`Quotation Preview — ${previewQtn.quotationNumber}`}
           onClose={() => setPreviewQtn(null)}
           footer={
@@ -994,6 +1105,8 @@ export function QuotationsPage({ launchMode, onClearLaunchMode }) {
           })()}
         </Modal>
       )}
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

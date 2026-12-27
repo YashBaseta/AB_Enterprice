@@ -8,7 +8,9 @@ import { QuotationsPage } from './pages/QuotationsPage';
 import { JobsPage } from './pages/JobsPage';
 import { ProductionPage } from './pages/ProductionPage';
 import { MachinesPage } from './pages/MachinesPage';
+import { MaterialRequestsPage } from './pages/MaterialRequestsPage';
 import { MaterialsPage } from './pages/MaterialsPage';
+import { ProcurementPage } from './pages/ProcurementPage';
 import { ToolingPage } from './pages/ToolingPage';
 import { SuppliersPage } from './pages/SuppliersPage';
 import { BillingPage } from './pages/BillingPage';
@@ -21,6 +23,8 @@ function ErpRouter() {
   const { activePage, setActivePage, isAuthenticated, canAccess } = useErp();
   const [preselectedCustomerId, setPreselectedCustomerId] = useState(null);
   const [quoteLaunchMode, setQuoteLaunchMode] = useState(null); // 'manual' | 'excel' | null
+  const [billingLaunchTab, setBillingLaunchTab] = useState(null); // 'invoices' | 'proforma' | 'tax' | null
+  const [openProcurementRequestId, setOpenProcurementRequestId] = useState(null);
 
   if (!isAuthenticated) {
     return <LoginScreen />;
@@ -58,6 +62,10 @@ function ErpRouter() {
           <QuotationsPage
             launchMode={quoteLaunchMode}
             onClearLaunchMode={() => setQuoteLaunchMode(null)}
+            onOpenBilling={(targetTab = 'proforma') => {
+              setBillingLaunchTab(targetTab);
+              setActivePage('billing');
+            }}
           />
         );
       case 'jobs':
@@ -71,14 +79,28 @@ function ErpRouter() {
         return <ProductionPage />;
       case 'machines':
         return <MachinesPage />;
+      case 'material_requests':
+        return <MaterialRequestsPage />;
       case 'materials':
         return <MaterialsPage />;
+      case 'procurement':
+        return (
+          <ProcurementPage
+            openRequestId={openProcurementRequestId}
+            onClearOpenRequest={() => setOpenProcurementRequestId(null)}
+          />
+        );
       case 'tooling':
         return <ToolingPage />;
       case 'suppliers':
         return <SuppliersPage />;
       case 'billing':
-        return <BillingPage />;
+        return (
+          <BillingPage
+            launchTab={billingLaunchTab}
+            onClearLaunchTab={() => setBillingLaunchTab(null)}
+          />
+        );
       case 'expenses':
         return <ExpensesPage />;
       case 'dispatch':
@@ -92,7 +114,11 @@ function ErpRouter() {
     }
   };
 
-  return <Layout>{renderPage()}</Layout>;
+  return (
+    <Layout onOpenProcurementRequest={(requestId) => setOpenProcurementRequestId(requestId)}>
+      {renderPage()}
+    </Layout>
+  );
 }
 
 export default function App() {

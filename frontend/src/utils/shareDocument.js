@@ -21,6 +21,30 @@ function sanitizeFilename(name) {
     .replace(/^-+|-+$/g, '');
 }
 
+/** Temporarily set browser document.title so Save-as-PDF pre-fills the document number/name. */
+export function printWithDocumentTitle(docTitle) {
+  const prevTitle = document.title;
+  const clean = String(docTitle || '')
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '-');
+  if (clean) {
+    document.title = clean;
+  }
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    document.title = prevTitle;
+    window.removeEventListener('afterprint', restore);
+  };
+  window.addEventListener('afterprint', restore);
+  try {
+    window.print();
+  } finally {
+    setTimeout(restore, 1000);
+  }
+}
+
 /** Capture the active printable modal document as an A4 PDF and trigger browser download. */
 export async function downloadActivePrintPdf(fileNameBase) {
   const el = document.querySelector('.modal-backdrop-printable .print-doc');
@@ -112,6 +136,49 @@ function formatPartyLines(label, party = {}) {
   if (party.gstin) lines.push(`GSTIN: ${party.gstin}`);
   if (party.address) lines.push(`Address: ${party.address}`);
   return lines;
+}
+
+export function buildProcurementPoShare({ po }) {
+  const items = Array.isArray(po.items) ? po.items : [];
+  const itemLines = items.slice(0, 10).map((it, idx) => {
+    const specs = it.specifications ? ` (${it.specifications})` : '';
+    return `${idx + 1}. ${it.materialName || it.description}${specs} — ${it.orderedQty} ${it.unit || 'Nos'}`;
+  });
+  if (items.length > 10) {
+    itemLines.push(`...and ${items.length - 10} more item(s)`);
+  }
+
+  const lines = [
+    `PURCHASE ORDER: ${po.poNumber}`,
+    `PO Date: ${formatDate(po.poDate)}`,
+    `Material Request: ${po.requestNumber || '-'}`,
+    `Project: ${po.projectName || '-'}${po.projectLocation ? ` (${po.projectLocation})` : ''}`,
+    `Expected Delivery Date: ${po.expectedDeliveryDate ? formatDate(po.expectedDeliveryDate) : 'As Scheduled'}`,
+    '',
+    `Vendor: ${po.vendorCompany || po.vendorName || '-'}`,
+    po.vendorContact ? `Contact Person: ${po.vendorContact}` : '',
+    po.vendorPhone ? `Phone: ${po.vendorPhone}` : '',
+    po.vendorEmail ? `Email: ${po.vendorEmail}` : '',
+    '',
+    'Approved Material Order Summary (Non-Priced):',
+    ...itemLines,
+    '',
+    po.deliveryAddress ? `Delivery Address: ${po.deliveryAddress}` : '',
+    po.paymentTerms ? `Payment Terms: ${po.paymentTerms}` : '',
+    po.deliveryInstructions ? `Delivery Instructions: ${po.deliveryInstructions}` : '',
+    '',
+    `Please find attached Purchase Order ${po.poNumber}.pdf.`,
+    '',
+    `Regards,\n${COMPANY_INFO.name}\n${COMPANY_INFO.address}\nPhone: ${COMPANY_INFO.phones} | Email: ${COMPANY_INFO.email}`
+  ].filter(Boolean);
+
+  return {
+    fileName: po.poNumber || 'Purchase-Order',
+    email: po.vendorEmail || '',
+    phone: po.vendorPhone || '',
+    subject: `Purchase Order ${po.poNumber} – ${COMPANY_INFO.name}`,
+    text: lines.join('\n')
+  };
 }
 
 export function buildQuotationShare({ qtn, customer, totals, groupedSections }) {

@@ -3,6 +3,7 @@ import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { ComboInput } from '../components/ComboInput';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import { EXPENSE_CATEGORIES, formatDate, formatINR } from '../utils/formatters';
 
 export function ExpensesPage() {
@@ -10,6 +11,7 @@ export function ExpensesPage() {
   const [tab, setTab] = useState('expenses');
   const [catFilter, setCatFilter] = useState('All');
   const [showModal, setShowModal] = useState(false);
+  const [rowDetail, setRowDetail] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
@@ -116,7 +118,29 @@ export function ExpensesPage() {
               </thead>
               <tbody>
                 {filteredExpenses.map((e) => (
-                  <tr key={e.id}>
+                  <tr
+                    key={e.id}
+                    className="clickable-row"
+                    onClick={(ev) => {
+                      if (shouldIgnoreRowClick(ev)) return;
+                      const linkedJob = jobs.find((j) => j.id === e.jobId);
+                      setRowDetail({
+                        title: `Expense Voucher — ${e.id}`,
+                        subtitle: `${formatDate(e.date)} · ${e.category}`,
+                        badge: e.category,
+                        badgeClass: 'badge-amber',
+                        fields: [
+                          { label: 'Voucher #', value: e.id, mono: true },
+                          { label: 'Date', value: formatDate(e.date), mono: true },
+                          { label: 'Category', value: e.category },
+                          { label: 'Vendor / Payee', value: e.vendor },
+                          { label: 'Linked Job', value: linkedJob ? `${linkedJob.jobNumber} — ${linkedJob.partName}` : e.jobId || 'General Overhead' },
+                          { label: 'Amount', value: formatINR(e.amount), mono: true, color: 'var(--amber)' },
+                          { label: 'Description', value: e.description, full: true }
+                        ]
+                      });
+                    }}
+                  >
                     <td className="mono">{e.id}</td>
                     <td className="mono">{formatDate(e.date)}</td>
                     <td><span className="badge badge-amber">{e.category}</span></td>
@@ -156,7 +180,30 @@ export function ExpensesPage() {
               {jobs.map((j) => {
                 const c = computed.jobCostMap[j.id] || {};
                 return (
-                  <tr key={j.id}>
+                  <tr
+                    key={j.id}
+                    className="clickable-row"
+                    onClick={() =>
+                      setRowDetail({
+                        title: `Job Profitability Breakdown — ${j.jobNumber}`,
+                        subtitle: j.partName,
+                        badge: c.actualProfit >= 0 ? 'Profitable' : 'Loss',
+                        badgeClass: c.actualProfit >= 0 ? 'badge-emerald' : 'badge-rose',
+                        fields: [
+                          { label: 'Job #', value: j.jobNumber, mono: true },
+                          { label: 'Project Scope', value: j.partName },
+                          { label: 'Job Value', value: formatINR(c.jobValue), mono: true },
+                          { label: 'Estimated Cost', value: formatINR(c.estimatedCost), mono: true },
+                          { label: 'Estimated Profit', value: formatINR(c.estimatedProfit), mono: true, color: 'var(--blue)' },
+                          { label: 'Material Cost', value: formatINR(c.matCost), mono: true },
+                          { label: 'Tool & Gas Cost', value: formatINR(c.toolCost), mono: true },
+                          { label: 'Direct Expenses', value: formatINR(c.directExp), mono: true },
+                          { label: 'Actual Direct Cost', value: formatINR(c.actualCost), mono: true },
+                          { label: 'Actual Profit', value: formatINR(c.actualProfit), mono: true, color: c.actualProfit >= 0 ? 'var(--emerald)' : 'var(--rose)' }
+                        ]
+                      })
+                    }
+                  >
                     <td>
                       <div className="mono" style={{ fontWeight: 600 }}>{j.jobNumber}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{j.partName}</div>
@@ -201,7 +248,25 @@ export function ExpensesPage() {
             </thead>
             <tbody>
               {customerProfitability.map((c) => (
-                <tr key={c.id}>
+                <tr
+                  key={c.id}
+                  className="clickable-row"
+                  onClick={() =>
+                    setRowDetail({
+                      title: `Customer Profitability — ${c.companyName}`,
+                      badge: c.profit >= 0 ? 'Positive Margin' : 'Negative Margin',
+                      badgeClass: c.profit >= 0 ? 'badge-emerald' : 'badge-rose',
+                      fields: [
+                        { label: 'Customer', value: c.companyName },
+                        { label: 'Customer Code', value: c.customerCode, mono: true },
+                        { label: 'Total Jobs', value: String(c.jobsCount), mono: true },
+                        { label: 'Total Revenue', value: formatINR(c.revenue), mono: true },
+                        { label: 'Direct Cost', value: formatINR(c.cost), mono: true },
+                        { label: 'Contribution Profit', value: formatINR(c.profit), mono: true, color: 'var(--emerald)' }
+                      ]
+                    })
+                  }
+                >
                   <td style={{ fontWeight: 600 }}>{c.companyName}</td>
                   <td className="text-right mono">{c.jobsCount}</td>
                   <td className="text-right mono">{formatINR(c.revenue)}</td>
@@ -288,6 +353,8 @@ export function ExpensesPage() {
           </form>
         </Modal>
       )}
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

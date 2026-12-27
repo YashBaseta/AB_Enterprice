@@ -230,8 +230,12 @@ CREATE TABLE IF NOT EXISTS jobs (
   status TEXT DEFAULT 'PO Received',
   special_instructions TEXT DEFAULT '',
   attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
-  quotation_id TEXT DEFAULT ''
+  quotation_id TEXT DEFAULT '',
+  assigned_technician TEXT DEFAULT ''
 );
+
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS assigned_technician TEXT DEFAULT '';
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS assigned_technician_id TEXT DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS site_logs (
   id TEXT PRIMARY KEY,
@@ -401,3 +405,177 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   action TEXT NOT NULL,
   details TEXT DEFAULT ''
 );
+
+-- Material Request & Non-Priced Purchase Order Procurement Module (Zero Material Pricing)
+
+CREATE TABLE IF NOT EXISTS material_requests (
+  id TEXT PRIMARY KEY,
+  request_number TEXT UNIQUE NOT NULL,
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE RESTRICT,
+  project_name TEXT NOT NULL,
+  project_location TEXT DEFAULT '',
+  technician_id TEXT DEFAULT '',
+  technician_name TEXT NOT NULL,
+  request_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Pending Admin Review',
+  review_notes TEXT DEFAULT '',
+  reviewed_by TEXT DEFAULT '',
+  reviewed_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS material_request_items (
+  id TEXT PRIMARY KEY,
+  material_request_id TEXT NOT NULL REFERENCES material_requests(id) ON DELETE CASCADE,
+  line_order INTEGER NOT NULL DEFAULT 0,
+  material_name TEXT NOT NULL,
+  material_category TEXT NOT NULL DEFAULT '',
+  description TEXT DEFAULT '',
+  specifications TEXT DEFAULT '',
+  requested_qty NUMERIC(14, 2) NOT NULL CHECK (requested_qty > 0),
+  unit TEXT NOT NULL DEFAULT 'Nos',
+  remarks TEXT DEFAULT '',
+  attachment_name TEXT DEFAULT '',
+  attachment_data TEXT DEFAULT '',
+  approved_qty NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (approved_qty >= 0),
+  item_status TEXT NOT NULL DEFAULT 'Pending',
+  admin_remarks TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS vendors (
+  id TEXT PRIMARY KEY,
+  vendor_name TEXT NOT NULL,
+  company_name TEXT NOT NULL DEFAULT '',
+  contact_person TEXT DEFAULT '',
+  email TEXT DEFAULT '',
+  phone TEXT DEFAULT '',
+  address TEXT DEFAULT '',
+  gst_number TEXT DEFAULT '',
+  payment_terms TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'Active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS procurement_purchase_orders (
+  id TEXT PRIMARY KEY,
+  po_number TEXT UNIQUE NOT NULL,
+  material_request_id TEXT NOT NULL REFERENCES material_requests(id) ON DELETE RESTRICT,
+  request_number TEXT NOT NULL,
+  project_id TEXT DEFAULT '',
+  project_name TEXT NOT NULL,
+  project_location TEXT DEFAULT '',
+  technician_name TEXT DEFAULT '',
+  vendor_id TEXT REFERENCES vendors(id) ON DELETE SET NULL,
+  vendor_name TEXT NOT NULL,
+  vendor_company TEXT DEFAULT '',
+  vendor_contact TEXT DEFAULT '',
+  vendor_email TEXT DEFAULT '',
+  vendor_phone TEXT DEFAULT '',
+  vendor_address TEXT DEFAULT '',
+  vendor_gst TEXT DEFAULT '',
+  po_date TEXT NOT NULL,
+  expected_delivery_date TEXT DEFAULT '',
+  delivery_address TEXT DEFAULT '',
+  payment_terms TEXT DEFAULT '',
+  delivery_instructions TEXT DEFAULT '',
+  remarks TEXT DEFAULT '',
+  terms_conditions TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'Draft',
+  sent_at TEXT DEFAULT '',
+  sent_recipient TEXT DEFAULT '',
+  created_by TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS procurement_po_items (
+  id TEXT PRIMARY KEY,
+  purchase_order_id TEXT NOT NULL REFERENCES procurement_purchase_orders(id) ON DELETE CASCADE,
+  material_request_item_id TEXT NOT NULL REFERENCES material_request_items(id) ON DELETE RESTRICT,
+  material_name TEXT NOT NULL,
+  material_category TEXT DEFAULT '',
+  description TEXT DEFAULT '',
+  specifications TEXT DEFAULT '',
+  ordered_qty NUMERIC(14, 2) NOT NULL CHECK (ordered_qty > 0),
+  unit TEXT NOT NULL DEFAULT 'Nos',
+  received_qty NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (received_qty >= 0),
+  damaged_qty NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (damaged_qty >= 0),
+  remarks TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS material_receipts (
+  id TEXT PRIMARY KEY,
+  receipt_number TEXT NOT NULL,
+  purchase_order_id TEXT NOT NULL REFERENCES procurement_purchase_orders(id) ON DELETE CASCADE,
+  po_number TEXT NOT NULL,
+  purchase_order_item_id TEXT NOT NULL REFERENCES procurement_po_items(id) ON DELETE CASCADE,
+  material_name TEXT NOT NULL,
+  ordered_qty NUMERIC(14, 2) NOT NULL,
+  previously_received_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  newly_received_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  pending_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  damaged_qty NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  received_date TEXT NOT NULL,
+  challan_number TEXT DEFAULT '',
+  delivery_remarks TEXT DEFAULT '',
+  supporting_document_name TEXT DEFAULT '',
+  supporting_document_data TEXT DEFAULT '',
+  recorded_by TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  request_id TEXT DEFAULT '',
+  request_number TEXT DEFAULT '',
+  project_name TEXT DEFAULT '',
+  project_location TEXT DEFAULT '',
+  technician_name TEXT DEFAULT '',
+  submission_date TEXT DEFAULT '',
+  material_count INTEGER NOT NULL DEFAULT 0,
+  target_role TEXT DEFAULT 'role-owner',
+  target_page TEXT DEFAULT 'procurement',
+  is_read BOOLEAN NOT NULL DEFAULT false,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS material_request_history (
+  id TEXT PRIMARY KEY,
+  material_request_id TEXT NOT NULL REFERENCES material_requests(id) ON DELETE CASCADE,
+  from_status TEXT DEFAULT '',
+  to_status TEXT NOT NULL,
+  action TEXT NOT NULL,
+  remarks TEXT DEFAULT '',
+  actor_name TEXT DEFAULT '',
+  actor_role TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS purchase_order_history (
+  id TEXT PRIMARY KEY,
+  purchase_order_id TEXT NOT NULL REFERENCES procurement_purchase_orders(id) ON DELETE CASCADE,
+  from_status TEXT DEFAULT '',
+  to_status TEXT NOT NULL,
+  action TEXT NOT NULL,
+  remarks TEXT DEFAULT '',
+  actor_name TEXT DEFAULT '',
+  actor_role TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mr_job_id ON material_requests(job_id);
+CREATE INDEX IF NOT EXISTS idx_mr_tech_id ON material_requests(technician_id);
+CREATE INDEX IF NOT EXISTS idx_mr_status ON material_requests(status);
+CREATE INDEX IF NOT EXISTS idx_mr_items_req_id ON material_request_items(material_request_id);
+CREATE INDEX IF NOT EXISTS idx_proc_po_mr_id ON procurement_purchase_orders(material_request_id);
+CREATE INDEX IF NOT EXISTS idx_proc_po_vendor_id ON procurement_purchase_orders(vendor_id);
+CREATE INDEX IF NOT EXISTS idx_proc_po_items_po_id ON procurement_po_items(purchase_order_id);
+CREATE INDEX IF NOT EXISTS idx_mrn_po_id ON material_receipts(purchase_order_id);
+CREATE INDEX IF NOT EXISTS idx_notif_target_read ON notifications(target_role, is_read);
+
+ALTER TABLE procurement_purchase_orders ALTER COLUMN vendor_id DROP NOT NULL;

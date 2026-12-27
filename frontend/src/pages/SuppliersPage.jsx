@@ -6,6 +6,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { ComboInput } from '../components/ComboInput';
 import { GstLookupField } from '../components/GstLookupField';
 import { GstComparisonModal } from '../components/GstComparisonModal';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import {
   COMPANY_INFO,
   computeGstSplit,
@@ -47,6 +48,7 @@ export function SuppliersPage() {
   const [editingPoId, setEditingPoId] = useState(null);
   const [useManualSupplier, setUseManualSupplier] = useState(false);
   const [previewPo, setPreviewPo] = useState(null);
+  const [rowDetail, setRowDetail] = useState(null);
   const [payModal, setPayModal] = useState(null);
   const [payAmount, setPayAmount] = useState(10000);
   const [saving, setSaving] = useState(false);
@@ -442,7 +444,38 @@ export function SuppliersPage() {
             </thead>
             <tbody>
               {suppliers.map((s) => (
-                <tr key={s.id}>
+                <tr
+                  key={s.id}
+                  className="clickable-row"
+                  onClick={(e) => {
+                    if (shouldIgnoreRowClick(e)) return;
+                    setRowDetail({
+                      title: `Supplier Details — ${s.id}`,
+                      subtitle: s.name,
+                      badge: s.registrationStatus || (s.outstandingBalance > 0 ? 'Payable Due' : 'Settled'),
+                      badgeClass: s.outstandingBalance > 0 ? 'badge-amber' : 'badge-emerald',
+                      fields: [
+                        { label: 'Supplier ID', value: s.id, mono: true },
+                        { label: 'Supplier / Vendor Name', value: s.name },
+                        { label: 'Contact Person', value: s.contactPerson },
+                        { label: 'Phone / Mobile', value: s.phone, mono: true },
+                        { label: 'Email', value: s.email },
+                        { label: 'GSTIN', value: s.gstNumber, mono: true },
+                        { label: 'GST Legal Name', value: s.legalName || s.gstDetails?.legalName },
+                        { label: 'GST Trade Name', value: s.tradeName || s.gstDetails?.tradeName },
+                        { label: 'Materials / Brands Supplied', value: s.materialsSupplied, full: true },
+                        { label: 'Address', value: s.address || s.businessAddress, full: true },
+                        { label: 'Outstanding Payable', value: formatINR(s.outstandingBalance), mono: true, color: s.outstandingBalance > 0 ? 'var(--amber)' : 'var(--emerald)' }
+                      ],
+                      actions: [
+                        { label: 'Edit Supplier', variant: 'secondary', onClick: () => openEditSupModal(s) },
+                        ...(s.outstandingBalance > 0
+                          ? [{ label: 'Record Payment', variant: 'primary', onClick: () => { setPayModal(s); setPayAmount(s.outstandingBalance); } }]
+                          : [])
+                      ]
+                    });
+                  }}
+                >
                   <td>
                     <div style={{ fontWeight: 600 }}>{s.name}</div>
                     <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{s.id}</div>
@@ -524,7 +557,38 @@ export function SuppliersPage() {
                   0
                 );
                 return (
-                  <tr key={po.id}>
+                  <tr
+                    key={po.id}
+                    className="clickable-row"
+                    onClick={(e) => {
+                      if (shouldIgnoreRowClick(e)) return;
+                      setRowDetail({
+                        title: `Purchase Order — ${po.poNumber}`,
+                        subtitle: `${formatDate(po.date)} · ${sup?.name || po.supplierName || po.supplierId}`,
+                        badge: po.status,
+                        fields: [
+                          { label: 'PO Number', value: po.poNumber, mono: true },
+                          { label: 'Date', value: formatDate(po.date), mono: true },
+                          { label: 'Supplier', value: sup?.name || po.supplierName || po.supplierId },
+                          { label: 'Supplier GSTIN', value: sup?.gstNumber, mono: true },
+                          { label: 'Total Quantity', value: String(totalQty), mono: true },
+                          { label: 'Total PO Value', value: formatINRDecimal(totalVal), mono: true, color: 'var(--accent)' }
+                        ],
+                        itemsTitle: `PO Line Items (${poItems.length})`,
+                        itemColumns: [
+                          { key: 'itemName', label: 'Material / Item Description' },
+                          { key: 'quantity', label: 'Qty', align: 'right', mono: true },
+                          { key: 'unitPrice', label: 'Unit Price', align: 'right', mono: true, render: (r) => formatINRDecimal(r.unitPrice) },
+                          { key: 'total', label: 'Total', align: 'right', mono: true, render: (r) => formatINRDecimal(Number(r.quantity || 0) * Number(r.unitPrice || 0)) }
+                        ],
+                        items: poItems,
+                        actions: [
+                          { label: 'Edit PO', variant: 'secondary', onClick: () => openEditPoModal(po) },
+                          { label: 'Open PO PDF', variant: 'primary', onClick: () => setPreviewPo(po) }
+                        ]
+                      });
+                    }}
+                  >
                     <td className="mono" style={{ fontWeight: 600 }}>{po.poNumber}</td>
                     <td className="mono">{formatDate(po.date)}</td>
                     <td>{sup?.name || po.supplierName || po.supplierId}</td>
@@ -629,7 +693,46 @@ export function SuppliersPage() {
                   const t = computeSupInvTotals(inv);
                   const itemsList = Array.isArray(inv.items) ? inv.items : [];
                   return (
-                    <tr key={inv.id}>
+                    <tr
+                      key={inv.id}
+                      className="clickable-row"
+                      onClick={(e) => {
+                        if (shouldIgnoreRowClick(e)) return;
+                        setRowDetail({
+                          title: `Supplier Invoice — ${inv.invoiceNumber}`,
+                          subtitle: `${sup?.name || inv.supplierName || '—'}${inv.supplierBillNo ? ` · Ref: ${inv.supplierBillNo}` : ''}`,
+                          badge: inv.status,
+                          fields: [
+                            { label: 'Invoice #', value: inv.invoiceNumber, mono: true },
+                            { label: 'Vendor Bill Ref', value: inv.supplierBillNo, mono: true },
+                            { label: 'Date', value: formatDate(inv.date), mono: true },
+                            { label: 'Due Date', value: formatDate(inv.dueDate), mono: true },
+                            { label: 'Supplier', value: sup?.name || inv.supplierName },
+                            { label: 'PO Reference', value: po ? po.poNumber : inv.poReference || inv.poId || 'Direct', mono: true },
+                            { label: 'Place of Supply', value: inv.placeOfSupply || 'Gujarat' },
+                            { label: 'GST Rate', value: `${inv.gstRate ?? 18}%`, mono: true },
+                            { label: 'Taxable Value', value: formatINRDecimal(t.taxable), mono: true },
+                            { label: t.isIntraState ? 'CGST + SGST' : 'IGST', value: formatINRDecimal(t.isIntraState ? t.totalTax : t.igst), mono: true },
+                            { label: 'Grand Total', value: formatINRDecimal(t.grandTotal), mono: true, color: 'var(--accent)' },
+                            { label: 'Paid Amount', value: formatINRDecimal(inv.paidAmount || 0), mono: true, color: 'var(--emerald)' }
+                          ],
+                          itemsTitle: `Invoice Line Items (${itemsList.length})`,
+                          itemColumns: [
+                            { key: 'description', label: 'Description' },
+                            { key: 'hsn', label: 'HSN/SAC', mono: true },
+                            { key: 'qty', label: 'Qty', align: 'right', mono: true, render: (r) => `${r.qty} ${r.unit || 'NOS'}` },
+                            { key: 'rate', label: 'Rate', align: 'right', mono: true, render: (r) => formatINRDecimal(r.rate) },
+                            { key: 'amount', label: 'Amount', align: 'right', mono: true, render: (r) => formatINRDecimal(Number(r.qty || 0) * Number(r.rate || 0)) }
+                          ],
+                          items: itemsList,
+                          notes: inv.notes,
+                          actions: [
+                            { label: 'Edit Invoice', variant: 'secondary', onClick: () => openEditSupInvModal(inv) },
+                            { label: 'Open Invoice PDF', variant: 'primary', onClick: () => setPreviewSupInv(inv) }
+                          ]
+                        });
+                      }}
+                    >
                       <td>
                         <div className="mono" style={{ fontWeight: 700 }}>{inv.invoiceNumber}</div>
                         {inv.supplierBillNo && (
@@ -1098,6 +1201,7 @@ export function SuppliersPage() {
         <Modal
           large
           printable
+          printTitle={previewPo.poNumber}
           title={`Purchase Order — ${previewPo.poNumber}`}
           onClose={() => setPreviewPo(null)}
           footer={
@@ -1579,6 +1683,7 @@ export function SuppliersPage() {
         <Modal
           large
           printable
+          printTitle={previewSupInv.invoiceNumber}
           title={`Supplier Invoice — ${previewSupInv.invoiceNumber}`}
           onClose={() => setPreviewSupInv(null)}
           footer={
@@ -1798,6 +1903,8 @@ export function SuppliersPage() {
           </p>
         </Modal>
       )}
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

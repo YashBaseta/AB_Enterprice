@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import { formatDate, formatINR, getStatusBadgeClass } from '../utils/formatters';
 
 export function MaterialsPage() {
@@ -20,6 +21,7 @@ export function MaterialsPage() {
   const [lowOnly, setLowOnly] = useState(false);
   const [showMatModal, setShowMatModal] = useState(false);
   const [showTxModal, setShowTxModal] = useState(false);
+  const [rowDetail, setRowDetail] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const [matForm, setMatForm] = useState({
@@ -163,7 +165,31 @@ export function MaterialsPage() {
                   const sup = suppliers.find((s) => s.id === m.supplierId);
                   const low = m.stockQty <= m.minStockLevel;
                   return (
-                    <tr key={m.id}>
+                    <tr
+                      key={m.id}
+                      className="clickable-row"
+                      onClick={(e) => {
+                        if (shouldIgnoreRowClick(e)) return;
+                        setRowDetail({
+                          title: `HVAC Material Details — ${m.id}`,
+                          subtitle: m.name,
+                          badge: low ? 'Low Stock' : 'Healthy',
+                          badgeClass: low ? 'badge-rose' : 'badge-emerald',
+                          fields: [
+                            { label: 'Material ID', value: m.id, mono: true },
+                            { label: 'Material / Unit Name', value: m.name },
+                            { label: 'Grade / Category', value: m.grade },
+                            { label: 'Size / Model Spec', value: m.size, mono: true },
+                            { label: 'Supplier', value: sup?.name || '—' },
+                            { label: 'Unit of Measure', value: m.uom, mono: true },
+                            { label: 'Current Stock Qty', value: `${m.stockQty} ${m.uom}`, mono: true, color: low ? 'var(--rose)' : 'var(--emerald)' },
+                            { label: 'Min Alert Level', value: `${m.minStockLevel} ${m.uom}`, mono: true },
+                            { label: 'Purchase Rate', value: formatINR(m.purchasePrice), mono: true },
+                            { label: 'Total Stock Valuation', value: formatINR(m.stockQty * m.purchasePrice), mono: true, color: 'var(--accent)' }
+                          ]
+                        });
+                      }}
+                    >
                       <td>
                         <div style={{ fontWeight: 600 }}>{m.name}</div>
                         <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{m.id}</div>
@@ -222,7 +248,32 @@ export function MaterialsPage() {
               {stockTransactions.map((t) => {
                 const mat = materials.find((m) => m.id === t.materialId);
                 return (
-                  <tr key={t.id}>
+                  <tr
+                    key={t.id}
+                    className="clickable-row"
+                    onClick={(e) => {
+                      if (shouldIgnoreRowClick(e)) return;
+                      const linkedJob = jobs.find((j) => j.id === t.jobId);
+                      setRowDetail({
+                        title: `Stock Movement — ${t.id}`,
+                        subtitle: `${formatDate(t.date)} · ${mat?.name || t.materialId}`,
+                        badge: t.type,
+                        badgeClass: t.type === 'Inward' ? 'badge-emerald' : 'badge-amber',
+                        fields: [
+                          { label: 'Transaction #', value: t.id, mono: true },
+                          { label: 'Date', value: formatDate(t.date), mono: true },
+                          { label: 'Movement Type', value: t.type },
+                          { label: 'Material', value: mat?.name || t.materialId },
+                          { label: 'Job / Ref', value: linkedJob ? `${linkedJob.jobNumber} — ${linkedJob.partName}` : t.jobId || t.reference || '—', mono: !linkedJob },
+                          { label: 'Quantity', value: `${t.quantity} ${mat?.uom || ''}`, mono: true },
+                          { label: 'Scrap Qty', value: String(t.scrapQty || 0), mono: true },
+                          { label: 'Unit Cost', value: formatINR(t.unitCost), mono: true },
+                          { label: 'Total Value', value: formatINR(t.quantity * t.unitCost), mono: true, color: 'var(--accent)' }
+                        ],
+                        notes: t.notes
+                      });
+                    }}
+                  >
                     <td className="mono">{t.id}</td>
                     <td className="mono">{formatDate(t.date)}</td>
                     <td>
@@ -370,6 +421,8 @@ export function MaterialsPage() {
           </form>
         </Modal>
       )}
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

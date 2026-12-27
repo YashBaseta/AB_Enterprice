@@ -3,6 +3,7 @@ import { useErp } from '../context/ErpContext';
 import { MODULE_DEFINITIONS } from '../data/seedData';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import { getStatusBadgeClass, sanitizePhoneInput } from '../utils/formatters';
 
 export function UsersPage() {
@@ -22,6 +23,7 @@ export function UsersPage() {
 
   const [tab, setTab] = useState('users');
   const [showUserModal, setShowUserModal] = useState(false);
+  const [rowDetail, setRowDetail] = useState(null);
   const [editingUser, setEditingUser] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deletingUser, setDeletingUser] = useState(false);
@@ -119,7 +121,31 @@ export function UsersPage() {
                 const role = roles.find((r) => r.id === u.roleId);
                 const isSelfOrPrimary = u.id === currentUser?.id || u.id === 'USR-01';
                 return (
-                  <tr key={u.id}>
+                  <tr
+                    key={u.id}
+                    className="clickable-row"
+                    onClick={(e) => {
+                      if (shouldIgnoreRowClick(e)) return;
+                      setRowDetail({
+                        title: `Staff User Details — ${u.username || u.id}`,
+                        subtitle: u.name,
+                        badge: u.status,
+                        fields: [
+                          { label: 'User Code', value: u.id, mono: true },
+                          { label: 'User ID (Login)', value: u.username || u.id, mono: true },
+                          { label: 'Employee Name', value: u.name },
+                          { label: 'Role', value: role?.name || u.roleId },
+                          { label: 'Email', value: u.email },
+                          { label: 'Mobile / Phone', value: u.phone, mono: true },
+                          { label: 'Shift', value: u.shift },
+                          { label: 'Role Description', value: role?.description, full: true }
+                        ],
+                        actions: [
+                          { label: 'Edit User', variant: 'secondary', onClick: () => openEditUserModal(u) }
+                        ]
+                      });
+                    }}
+                  >
                     <td className="mono">{u.id}</td>
                     <td className="mono" style={{ fontWeight: 600 }}>{u.username || u.id}</td>
                     <td style={{ fontWeight: 600 }}>{u.name}</td>
@@ -260,7 +286,26 @@ export function UsersPage() {
             </thead>
             <tbody>
               {auditLogs.map((a) => (
-                <tr key={a.id}>
+                <tr
+                  key={a.id}
+                  className="clickable-row"
+                  onClick={() =>
+                    setRowDetail({
+                      title: `Audit Log Entry`,
+                      subtitle: `${a.timestamp} · ${a.module}`,
+                      badge: a.action,
+                      badgeClass: 'badge-cyan',
+                      fields: [
+                        { label: 'Timestamp', value: a.timestamp, mono: true },
+                        { label: 'User', value: a.user },
+                        { label: 'Role', value: a.role },
+                        { label: 'Module', value: a.module },
+                        { label: 'Action', value: a.action },
+                        { label: 'Traceable Details', value: a.details, full: true }
+                      ]
+                    })
+                  }
+                >
                   <td className="mono" style={{ fontSize: 12 }}>{a.timestamp}</td>
                   <td>
                     <div style={{ fontWeight: 600 }}>{a.user}</div>
@@ -514,6 +559,8 @@ export function UsersPage() {
           </p>
         </Modal>
       )}
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { MODULE_DEFINITIONS } from '../data/seedData';
 import { Icon } from './Icons';
 import { BrandLogo } from './BrandLogo';
 
-export function Layout({ children }) {
+export function Layout({ onOpenProcurementRequest, children }) {
   const {
     activePage,
     setActivePage,
@@ -22,6 +22,9 @@ export function Layout({ children }) {
     jobs,
     amcContracts,
     materials,
+    materialRequests,
+    procurementOrders,
+    markProcurementNotificationRead,
     toasts,
     dismissToast
   } = useErp();
@@ -123,12 +126,43 @@ export function Layout({ children }) {
         }
       });
     }
+    if (canAccess('material_requests') || canAccess('procurement')) {
+      (materialRequests || []).forEach((mr) => {
+        if (
+          mr.requestNumber.toLowerCase().includes(q) ||
+          mr.projectName.toLowerCase().includes(q) ||
+          mr.technicianName.toLowerCase().includes(q)
+        ) {
+          results.push({
+            type: 'Material Req',
+            label: `${mr.requestNumber} · ${mr.projectName}`,
+            sub: mr.status,
+            page: canAccess('procurement') ? 'procurement' : 'material_requests',
+            requestId: canAccess('procurement') ? mr.id : null
+          });
+        }
+      });
+      (procurementOrders || []).forEach((po) => {
+        if (po.poNumber.toLowerCase().includes(q) || po.vendorName.toLowerCase().includes(q)) {
+          results.push({
+            type: 'Material PO',
+            label: `${po.poNumber} · ${po.vendorName}`,
+            sub: po.status,
+            page: canAccess('procurement') ? 'procurement' : 'material_requests'
+          });
+        }
+      });
+    }
     return results.slice(0, 10);
-  }, [searchTerm, customers, jobs, computed.invoiceDetails, amcContracts, materials, currentRole, isAuthenticated]);
+  }, [searchTerm, customers, jobs, computed.invoiceDetails, amcContracts, materials, materialRequests, procurementOrders, currentRole, isAuthenticated]);
 
   const getBadge = (id) => {
     if (id === 'jobs' && computed.delayedJobs > 0) {
       return <span className="nav-badge alert">{computed.delayedJobs} late</span>;
+    }
+    if (id === 'procurement') {
+      const pending = (materialRequests || []).filter((m) => m.status === 'Pending Admin Review').length;
+      if (pending > 0) return <span className="nav-badge alert">{pending} new</span>;
     }
     if (id === 'materials' && computed.lowStockMaterials.length > 0) {
       return <span className="nav-badge alert">{computed.lowStockMaterials.length} low</span>;
@@ -260,6 +294,9 @@ export function Layout({ children }) {
                         type="button"
                         className="search-result-item"
                         onClick={() => {
+                          if (res.requestId && onOpenProcurementRequest) {
+                            onOpenProcurementRequest(res.requestId);
+                          }
                           if (canAccess(res.page)) {
                             setActivePage(res.page);
                           }
@@ -341,6 +378,10 @@ export function Layout({ children }) {
                           type="button"
                           className="search-result-item"
                           onClick={() => {
+                            if (n.notifId) markProcurementNotificationRead(n.notifId);
+                            if (n.requestId && onOpenProcurementRequest) {
+                              onOpenProcurementRequest(n.requestId);
+                            }
                             if (canAccess(n.targetPage)) setActivePage(n.targetPage);
                             setShowNotifs(false);
                           }}

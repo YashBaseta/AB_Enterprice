@@ -279,6 +279,8 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await page.locator('#sup-inv-form input[placeholder="Select PO or enter PO # manually..."]').fill('EXT-PO-7788');
 
     const uniqueSup = `VendorInv_${Date.now().toString().slice(-4)}`;
+    const manualSupBtn = page.locator('#sup-inv-form button:has-text("+ Enter Supplier Manually")');
+    if (await manualSupBtn.isVisible()) await manualSupBtn.click();
     await page.locator('#sup-inv-form input[placeholder*="supplier / vendor name"]').fill(uniqueSup);
     await page.locator('#sup-inv-form input[placeholder*="SUP-BILL"]').fill('BILL-909');
     const row1 = page.locator('#sup-inv-form .sup-inv-line-grid:not(.line-grid-header)').first();
@@ -297,13 +299,23 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await expect(page.locator(`tr:has-text("${uniqueSup}")`)).toContainText('2 items');
     await expect(page.locator(`tr:has-text("${uniqueSup}")`)).toContainText('EXT-PO-7788');
 
-    // Inline status toggle
+    // Row-click opens full details popup with line items, while buttons/selects still work independently
+    await page.locator(`tr:has-text("${uniqueSup}") td`).first().click();
+    await expect(page.locator('.row-detail-root')).toBeVisible();
+    await expect(page.locator('.row-detail-root')).toContainText('EXT-PO-7788');
+    await expect(page.locator('.row-detail-root')).toContainText('Scroll Compressor 5TR');
+    await page.click('.modal-footer button:has-text("Close")');
+    await expect(page.locator('.row-detail-root')).toHaveCount(0);
+
+    // Inline status toggle does NOT open row detail popup
     await page.locator(`tr:has-text("${uniqueSup}") select`).selectOption('Paid');
     await expect(page.locator(`tr:has-text("${uniqueSup}") select`)).toHaveValue('Paid');
+    await expect(page.locator('.row-detail-root')).toHaveCount(0);
 
-    // Printable PDF modal check
+    // Printable PDF modal check & document.title prefill for Save as PDF
     await page.locator(`tr:has-text("${uniqueSup}") button:has-text("PDF")`).click();
     await expect(page.locator('.print-doc')).toContainText('PURCHASE / SUPPLIER INVOICE');
+    await expect(page).toHaveTitle(/^SINV-2026-\d+/);
     await expect(page.locator('.print-doc')).toContainText('EXT-PO-7788');
     await expect(page.locator('.print-doc')).toContainText('Scroll Compressor 5TR');
     await expect(page.locator('.print-doc')).toContainText('Thermal Expansion Valve');
@@ -313,6 +325,7 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     expect(printBox && printBox.height > 200 && printBox.width > 200).toBeTruthy();
     await page.emulateMedia({ media: 'screen' });
     await page.click('.modal-header button[aria-label="Close"]');
+    await expect(page).toHaveTitle(/AB ENTERPRISE/);
 
     // Mobile 375px modal overflow check
     await page.setViewportSize({ width: 375, height: 667 });
@@ -370,8 +383,9 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
 
     await page.click('button[form="srv-inv-form"]');
 
-    // PDF modal opens automatically matching the contract + annexure template
+    // PDF modal opens automatically matching the contract + annexure template & pre-fills PDF title
     await expect(page.locator('.print-doc')).toContainText(`TO : ${uniqueClient}`);
+    await expect(page).toHaveTitle(/^SRV-INV-2026-\d+/);
     await expect(page.locator('.print-doc')).toContainText('24CBCPB8424N1ZN');
     await expect(page.locator('.print-doc')).toContainText('THE CONTRACT COVERS:');
     await expect(page.locator('.print-doc')).toContainText('1.0TR 4 WAY CASSETTE');
@@ -408,6 +422,306 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await page.locator(`tr:has-text("${uniqueClient}") button:has-text("Delete")`).click();
     await page.click('button:has-text("Delete Invoice")');
     await expect(page.locator(`tr:has-text("${uniqueClient}")`)).toHaveCount(0);
+
+    // Verify Users & Audit row-click popup
+    await page.click('button.nav-item:has-text("Users, Roles & Audit")');
+    await page.locator('tr:has-text("AB_Enterprise") td').first().click();
+    await expect(page.locator('.row-detail-root')).toBeVisible();
+    await expect(page.locator('.row-detail-root')).toContainText('AB_Enterprise');
+    await page.click('.modal-footer button:has-text("Close")');
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Proforma & Tax Invoices expand converted Quotation line items and accept manual GST Rate input', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+
+    await page.goto('/');
+    await page.fill('#login-user-id', ADMIN_USER);
+    await page.fill('#login-password', ADMIN_PASS);
+    await page.click('button[type="submit"]');
+    await expect(page.locator('h1.page-title')).toContainText('Welcome back');
+
+    // Create a multi-item Quotation and convert it into a Job
+    await page.click('button.nav-item:has-text("Quotations & BOQ")');
+    await page.click('button:has-text("Manual Quotation")');
+    await expect(page.locator('#qtn-form')).toBeVisible();
+
+    const suffix = Date.now().toString().slice(-4);
+    const clientName = `BILL_CLIENT_${suffix}`;
+    const quoteTitle = `MULTI_BOQ_${suffix}`;
+
+    const quickBtn = page.locator('#qtn-form button:has-text("+ Quick New Customer")');
+    if (await quickBtn.isVisible()) await quickBtn.click();
+    await page.locator('#qtn-form input[placeholder="Company Name *"]').fill(clientName);
+    await page.locator('#qtn-form input[placeholder="Mobile (10 digits)"]').fill('9876501234');
+
+    await page.locator('#qtn-form input[placeholder*="4-Way CHW"]').fill(quoteTitle);
+    await page.locator('#qtn-form input[placeholder*="Nakshatra Building"]').fill('Ahmedabad Site');
+
+    const qRow1 = page.locator('#qtn-form .boq-line-grid:not(.line-grid-header)').first();
+    await qRow1.locator('input[placeholder*="SITC of"]').fill('VRV Outdoor Unit');
+    await qRow1.locator('input[placeholder="Size"]').fill('10 HP');
+    await qRow1.locator('input[placeholder="Qty"]').fill('2');
+    await qRow1.locator('input').nth(5).fill('100000');
+
+    await page.click('#qtn-form button:has-text("+ Add Line Item")');
+    const qRow2 = page.locator('#qtn-form .boq-line-grid:not(.line-grid-header)').nth(1);
+    await qRow2.locator('input[placeholder*="SITC of"]').fill('Copper Piping 1/2');
+    await qRow2.locator('input[placeholder="Qty"]').fill('10');
+    await qRow2.locator('input').nth(5).fill('500');
+
+    await page.click('button[form="qtn-form"]');
+    await expect(page.locator(`tr:has-text("${quoteTitle}")`)).toBeVisible();
+
+    // Approve -> Convert -> Project (Create Quotation saves directly as 'Sent')
+    await page.locator(`tr:has-text("${quoteTitle}") button:has-text("Approve")`).click();
+    await page.locator(`tr:has-text("${quoteTitle}") button:has-text("Convert → Project")`).click();
+    await expect(page.locator('h1.page-title')).toContainText('Projects');
+    await expect(page.locator(`tr:has-text("${quoteTitle}")`)).toBeVisible();
+
+    // Assign Technician from Projects & verify under Site Work & Service Log -> Technician Assignments
+    await page.locator(`tr:has-text("${quoteTitle}") button:has-text("Assign Tech")`).click();
+    await expect(page.locator('#assign-tech-form')).toBeVisible();
+    await page.locator('#assign-tech-form input[placeholder*="technician"]').fill(`Ramesh_${suffix}`);
+    await page.click('button[form="assign-tech-form"]');
+    await expect(page.locator(`tr:has-text("${quoteTitle}")`)).toContainText(`Technician: Ramesh_${suffix}`);
+
+    await page.click('button.nav-item:has-text("Site Work & Service Log")');
+    await page.click('button.tab-btn:has-text("Technician Assignments")');
+    await expect(page.locator(`tr:has-text("${quoteTitle}")`)).toContainText(`Ramesh_${suffix}`);
+    await page.locator(`tr:has-text("${quoteTitle}") button:has-text("+ Log Work")`).click();
+    await expect(page.locator('#prod-form')).toBeVisible();
+    await expect(page.locator('#prod-form input[placeholder*="technician"]')).toHaveValue(`Ramesh_${suffix}`);
+    await page.click('.modal-header button[aria-label="Close"]');
+
+    // Navigate to Proforma & Tax Invoices (combined tab removed; separate Proforma & Tax Invoice tabs)
+    await page.click('button.nav-item:has-text("Proforma & Tax Invoices")');
+    await expect(page.locator('h1.page-title')).toContainText('Proforma & GST Tax Invoices');
+    await expect(page.locator('button.tab-btn:has-text("Invoices & Proforma")')).toHaveCount(0);
+
+    // 1. Proforma Invoice: select Project / Job Reference and verify all items expand + manual GST Rate input
+    await page.click('button:has-text("New Proforma Invoice")');
+    await expect(page.locator('#inv-form')).toBeVisible();
+
+    const jobSelect = page.locator('#inv-form .form-group:has-text("Project / Job Reference") select');
+    const targetOption = await jobSelect.locator(`option:has-text("${quoteTitle}")`).getAttribute('value');
+    expect(targetOption).toBeTruthy();
+    await jobSelect.selectOption(targetOption);
+
+    const proformaLines = page.locator('#inv-form .inv-line-grid:not(.line-grid-header)');
+    await expect(proformaLines).toHaveCount(2);
+    await expect(proformaLines.nth(0).locator('input').first()).toHaveValue(/VRV Outdoor Unit/);
+    await expect(proformaLines.nth(1).locator('input').first()).toHaveValue(/Copper Piping 1\/2/);
+
+    const gstInput = page.locator('#inv-form .form-group:has-text("GST Rate (%)") input');
+    await expect(gstInput).toBeVisible();
+    await gstInput.fill('5');
+    await expect(page.locator('#inv-form')).toContainText('CGST (2.5%) + SGST (2.5%)');
+    await page.click('button[form="inv-form"]');
+
+    await expect(page.locator('button.tab-btn.active')).toContainText('Proforma Invoices');
+    await expect(page.locator(`tr:has-text("${clientName}")`)).toHaveCount(1);
+
+    // 2. Tax Invoice: same Project expands both items + accepts custom GST Rate input (12%) & renders in Tax Invoices tab
+    await page.click('button:has-text("Generate Tax Invoice")');
+    await expect(page.locator('#inv-form')).toBeVisible();
+    await page.locator('#inv-form .form-group:has-text("Project / Job Reference") select').selectOption(targetOption);
+    await expect(page.locator('#inv-form .inv-line-grid:not(.line-grid-header)')).toHaveCount(2);
+    await page.locator('#inv-form .form-group:has-text("GST Rate (%)") input').fill('12');
+    await expect(page.locator('#inv-form')).toContainText('CGST (6%) + SGST (6%)');
+    await page.click('button[form="inv-form"]');
+
+    await expect(page.locator('button.tab-btn.active')).toContainText('Tax Invoices');
+    await page.locator(`tr:has-text("${clientName}") button:has-text("PDF")`).first().waitFor({ state: 'visible' });
+    await expect(page.locator(`tr:has-text("${clientName}")`)).toHaveCount(1);
+
+    // 3. Direct Quotation -> Convert -> Proforma button lands in Proforma Invoices tab with items
+    await page.click('button.nav-item:has-text("Quotations & BOQ")');
+    await expect(page.locator(`tr:has-text("${quoteTitle}") button:has-text("Convert → Proforma")`)).toBeVisible();
+    await page.locator(`tr:has-text("${quoteTitle}") button:has-text("Convert → Proforma")`).click();
+    await expect(page.locator('h1.page-title')).toContainText('Proforma & GST Tax Invoices');
+    await expect(page.locator('button.tab-btn.active')).toContainText('Proforma Invoices');
+    const proformaRows = page.locator(`tr:has-text("${clientName}")`);
+    await expect(proformaRows).toHaveCount(2);
+    await proformaRows.first().locator('button:has-text("Edit")').click();
+    await expect(page.locator('#inv-form .inv-line-grid:not(.line-grid-header)')).toHaveCount(2);
+    await page.click('.modal-header button[aria-label="Close"]');
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Material Request & Non-Priced PO workflow enforces zero pricing across Technician, Notification, Review, Split PO, PDF, and Delivery', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+
+    const suffix = Date.now().toString().slice(-4);
+    const techUsername = `tech_e2e_${suffix}`;
+    const techPass = 'TechPass#123';
+    const techName = `Technician ${suffix}`;
+    const projTitle = `VRF Site Procurement ${suffix}`;
+    const siteLoc = `Tower B, Prahladnagar, Ahmedabad`;
+
+    await page.goto('/');
+    await page.fill('#login-user-id', ADMIN_USER);
+    await page.fill('#login-password', ADMIN_PASS);
+    await page.click('button[type="submit"]');
+    await expect(page.locator('h1.page-title')).toContainText('Welcome back');
+
+    // 1. Admin creates Technician user
+    await page.click('button.nav-item:has-text("Users, Roles & Audit")');
+    await page.click('button:has-text("Add Staff User")');
+    await expect(page.locator('#user-form')).toBeVisible();
+    await page.locator('#user-form input[placeholder*="ramesh_site"]').fill(techUsername);
+    await page.locator('#user-form input[type="password"]').fill(techPass);
+    await page.locator('#user-form .form-group:has-text("Full Name") input').fill(techName);
+    await page.locator('#user-form input[type="email"]').fill(`tech.${suffix}@abenterprise.local`);
+    await page.locator('#user-form select').first().selectOption('role-operator');
+    await page.locator('#user-form input[type="tel"]').fill('9876500112');
+    await page.click('button[form="user-form"]');
+    await expect(page.locator(`tr:has-text("${techName}")`)).toBeVisible();
+
+    // 2. Admin creates Project assigned to Technician
+    await page.click('button.nav-item:has-text("Projects & Service Jobs")');
+    await page.click('button:has-text("Create Project / Job")');
+    await expect(page.locator('#create-job-form')).toBeVisible();
+    const qCustCompany = page.locator('.modal-body input[placeholder="Company Name *"]');
+    if (await qCustCompany.isVisible()) {
+      await qCustCompany.fill(`MR Client ${suffix}`);
+      await page.locator('.modal-body input[placeholder="Mobile (10 digits)"]').fill('9898981122');
+      await page.click('button:has-text("Save & Select Customer")');
+    }
+    await page.locator('#create-job-form .form-group:has-text("Customer PO") input').fill(`WO-${suffix}`);
+    await page.locator('#create-job-form .form-group:has-text("Site Location") input').fill(siteLoc);
+    await page.locator('#create-job-form .form-group:has-text("Project / HVAC Work Title") input').fill(projTitle);
+    await page.locator('#create-job-form .form-group:has-text("Layout / BOQ Ref") input').fill(`DRG-${suffix}`);
+    await page.locator('#create-job-form .form-group:has-text("Assign Technician") input').fill(techName);
+    await page.click('button[form="create-job-form"]');
+    await expect(page.locator(`tr:has-text("${projTitle}")`)).toContainText(`Technician: ${techName}`);
+
+    // 3. Switch to Technician login -> verify auto-fetched project & zero pricing in Material Requests
+    await page.click('button[title="Sign Out"]');
+    await page.fill('#login-user-id', techUsername);
+    await page.fill('#login-password', techPass);
+    await page.click('button[type="submit"]');
+
+    await page.click('button.nav-item:has-text("Material Requests")');
+    await expect(page.locator('h1.page-title')).toContainText('Material Requests');
+    await page.click('button:has-text("New Material Request")');
+    await expect(page.locator('#mr-create-form')).toBeVisible();
+
+    // Auto-fetched read-only Project Name & Location
+    await expect(page.locator('#mr-create-form .form-group:has-text("Project Name") input')).toHaveAttribute('readonly', '');
+    await expect(page.locator('#mr-create-form .form-group:has-text("Project Name") input')).toHaveValue(projTitle);
+    await expect(page.locator('#mr-create-form .form-group:has-text("Project Location") input')).toHaveValue(siteLoc);
+    await expect(page.locator('#mr-create-form .form-group:has-text("Assigned Technician") input')).toHaveValue(techName);
+
+    // Fill 2 materials (Copper Pipe + Communication Cable), verify NO pricing inputs exist
+    expect(await page.locator('#mr-create-form').innerText()).not.toMatch(/Unit Price|Subtotal|Grand Total|Tax Amount/i);
+    const mrCard1 = page.locator('#mr-create-form .mr-line-card').nth(0);
+    await mrCard1.locator('input[placeholder*="Copper Pipe"]').fill(`Copper Pipe ${suffix}`);
+    await mrCard1.locator('.form-group:has-text("Specifications") input').fill('22G Hard Drawn');
+    await mrCard1.locator('.form-group:has-text("Requested Qty") input').fill('100');
+    await mrCard1.locator('.form-group:has-text("Unit of Measurement") input').fill('Meters');
+
+    await page.click('#mr-create-form button:has-text("+ Add Another Material")');
+    const mrCard2 = page.locator('#mr-create-form .mr-line-card').nth(1);
+    await mrCard2.locator('input[placeholder*="Copper Pipe"]').fill(`Control Cable ${suffix}`);
+    await mrCard2.locator('.form-group:has-text("Requested Qty") input').fill('20');
+    await mrCard2.locator('.form-group:has-text("Unit of Measurement") input').fill('Meters');
+
+    await page.click('button[form="mr-create-form"]');
+    await expect(page.locator(`tr:has-text("${projTitle}")`)).toContainText('Pending Admin Review');
+
+    // Verify Technician cannot see Admin Material Management & PO menu
+    await expect(page.locator('button.nav-item:has-text("Material Requests & PO")')).toHaveCount(0);
+
+    // 4. Switch back to Owner / Admin -> check Bell Notification -> Review & Partially Approve
+    await page.click('button[title="Sign Out"]');
+    await page.fill('#login-user-id', ADMIN_USER);
+    await page.fill('#login-password', ADMIN_PASS);
+    await page.click('button[type="submit"]');
+    await expect(page.locator('h1.page-title')).toContainText('Welcome back');
+
+    await page.click('button[title="HVAC Alerts & Notifications"]');
+    await expect(page.locator('.popover-panel')).toContainText(projTitle);
+    await page.locator(`.popover-panel button:has-text("${projTitle}")`).first().click();
+
+    await expect(page.locator('#mr-review-form')).toBeVisible();
+    // Adjust Copper Pipe Approved Qty to 80 (from 100 Requested) -> Partially Approved
+    await page.locator(`#mr-review-form tbody tr:has-text("Copper Pipe ${suffix}") input[type="number"]`).fill('80');
+    await page.locator('#mr-review-form .form-group:has-text("Overall Admin Review Notes") input').fill('80m approved from vendor, 20m available in store');
+    await page.click('button[form="mr-review-form"]');
+    await expect(page.locator('#mr-review-form')).toContainText('Partially Approved');
+    await page.click('.modal-footer button:has-text("Close")');
+
+    // 5. Add Vendor & Generate Split PO #1 (Non-Priced)
+    await page.click('button:has-text("Add Vendor")');
+    await expect(page.locator('#vendor-form')).toBeVisible();
+    await page.locator('#vendor-form .form-group:has-text("Vendor Name") input').fill(`Apex HVAC Vendor ${suffix}`);
+    await page.locator('#vendor-form .form-group:has-text("Company Name") input').fill(`Apex Supplies Pvt Ltd ${suffix}`);
+    await page.locator('#vendor-form input[type="email"]').fill(`orders.${suffix}@apexvendor.local`);
+    await page.locator('#vendor-form input[type="tel"]').fill('9876540001');
+    await page.click('button[form="vendor-form"]');
+
+    await page.click('button.tab-btn:has-text("Material Requests")');
+    await page.locator(`tr:has-text("${projTitle}") button:has-text("Generate PO")`).click();
+    await expect(page.locator('#proc-po-form')).toBeVisible();
+    // Strict Zero-Pricing check on PO creation form
+    expect(await page.locator('#proc-po-form').innerText()).not.toMatch(/Unit Price|Rate|Subtotal|Grand Total|Tax|₹/i);
+
+    await page.locator('#proc-po-form input[type="date"]').fill('2026-12-30');
+    await page.locator('#proc-po-form button[aria-label="Toggle Vendor options"]').click();
+    await expect(page.locator('#proc-po-form .status-dropdown-menu')).toBeVisible();
+    await page.locator('#proc-po-form input[placeholder*="vendor name manually"]').fill(`Apex HVAC Vendor ${suffix}`);
+    // Uncheck 2nd line item (order only 50m of Copper Pipe on PO #1 for split PO test)
+    await page.locator(`#proc-po-form tbody tr:has-text("Control Cable ${suffix}") input[type="checkbox"]`).uncheck();
+    await page.locator(`#proc-po-form tbody tr:has-text("Copper Pipe ${suffix}") input[type="number"]`).fill('50');
+    await page.click('button[form="proc-po-form"]');
+
+    // Verify PO PDF contains zero pricing and exact 5-column Non-Priced Material Table
+    await expect(page.locator('button.tab-btn.active')).toContainText('Purchase Orders');
+    await page.locator(`tr:has-text("Apex HVAC Vendor ${suffix}") button:has-text("PO PDF")`).click();
+    await expect(page.locator('.print-doc')).toBeVisible();
+    const poPdfText = await page.locator('.print-doc').innerText();
+    expect(poPdfText).toContain('PURCHASE ORDER');
+    expect(poPdfText).toContain('Sr. No.');
+    expect(poPdfText).toContain('Material Description');
+    expect(poPdfText).toContain('Company Stamp Placeholder');
+    expect(poPdfText).not.toMatch(/Unit Price|Subtotal|Grand Total|CGST|SGST|IGST|₹/i);
+
+    // Send PO -> Sent to Vendor -> Partial Delivery (30m) -> Final Delivery (20m) -> Fully Received
+    await page.click('button:has-text("Send PO to Vendor")');
+    await expect(page.locator('#send-po-form')).toBeVisible();
+    await page.click('button[form="send-po-form"]');
+    await expect(page.locator(`tr:has-text("Apex HVAC Vendor ${suffix}")`)).toContainText('Sent to Vendor');
+
+    await page.locator(`tr:has-text("Apex HVAC Vendor ${suffix}") button:has-text("+ Receive")`).click();
+    await expect(page.locator('#mrn-form')).toBeVisible();
+    await page.locator('#mrn-form input[placeholder*="DC-"]').fill(`CHLN-P1-${suffix}`);
+    await page.locator('#mrn-form tbody tr').first().locator('input[type="number"]').first().fill('30');
+    await page.click('button[form="mrn-form"]');
+    await expect(page.locator('button.tab-btn.active')).toContainText('Material Receiving');
+    await expect(page.locator(`tr:has-text("CHLN-P1-${suffix}")`)).toContainText('30');
+
+    await page.locator(`tr:has-text("Apex HVAC Vendor ${suffix}") button:has-text("Record Delivery")`).click();
+    await expect(page.locator('#mrn-form')).toBeVisible();
+    await page.locator('#mrn-form input[placeholder*="DC-"]').fill(`CHLN-P2-${suffix}`);
+    await page.click('button[form="mrn-form"]');
+    await expect(page.locator(`tr:has-text("CHLN-P2-${suffix}")`)).toContainText('20');
+
+    await page.click('button.tab-btn:has-text("Purchase Orders")');
+    await expect(page.locator(`tr:has-text("Apex HVAC Vendor ${suffix}")`)).toContainText('Fully Received');
+
+    // Generate 2nd split PO typing a brand-new Vendor Name manually (without pre-creating Vendor)
+    await page.click('button.tab-btn:has-text("Material Requests")');
+    await page.locator(`tr:has-text("${projTitle}") button:has-text("Generate PO")`).click();
+    await expect(page.locator('#proc-po-form')).toBeVisible();
+    await page.locator('#proc-po-form input[placeholder*="vendor name manually"]').fill(`Manual Vendor ${suffix}`);
+    await page.locator(`#proc-po-form tbody tr:has-text("Copper Pipe ${suffix}") input[type="checkbox"]`).uncheck();
+    await page.click('button[form="proc-po-form"]');
+    await expect(page.locator(`tr:has-text("Manual Vendor ${suffix}")`)).toContainText('Draft');
 
     expect(pageErrors).toEqual([]);
   });

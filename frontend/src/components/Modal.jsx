@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { Icon } from './Icons';
 
-export function Modal({ title, onClose, children, footer, large = false, printable = false }) {
+export function Modal({ title, onClose, children, footer, large = false, printable = false, printTitle = '' }) {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -12,6 +12,18 @@ export function Modal({ title, onClose, children, footer, large = false, printab
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    if (!printable || !printTitle) return;
+    const prevTitle = document.title;
+    const cleanTitle = String(printTitle).trim().replace(/[\\/:*?"<>|]+/g, '-');
+    if (cleanTitle) {
+      document.title = cleanTitle;
+    }
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [printable, printTitle]);
 
   return (
     <div

@@ -7,9 +7,13 @@ import {
   INITIAL_EXPENSES,
   INITIAL_INVOICES,
   INITIAL_JOBS,
+  INITIAL_MATERIAL_RECEIPTS,
+  INITIAL_MATERIAL_REQUESTS,
   INITIAL_MATERIALS,
   INITIAL_MONTHLY_HISTORY,
   INITIAL_PAYMENTS,
+  INITIAL_PROCUREMENT_NOTIFICATIONS,
+  INITIAL_PROCUREMENT_ORDERS,
   INITIAL_PURCHASE_ORDERS,
   INITIAL_QUOTATIONS,
   INITIAL_ROLES,
@@ -19,7 +23,8 @@ import {
   INITIAL_SUPPLIERS,
   INITIAL_TOOLING,
   INITIAL_TOOLING_LOGS,
-  INITIAL_USERS
+  INITIAL_USERS,
+  INITIAL_VENDORS
 } from '../data/seedData';
 import { COMPANY_INFO, computeGstSplit, isJobDelayed, isValidEmail, isValidPhone10, nextCode, todayISO } from '../utils/formatters';
 import { api, getAuthToken, setAuthToken } from '../utils/api';
@@ -54,9 +59,11 @@ const VALID_PAGES = new Set([
   'jobs',
   'production',
   'machines',
+  'material_requests',
   'dispatch',
   'materials',
   'tooling',
+  'procurement',
   'suppliers',
   'billing',
   'expenses',
@@ -195,6 +202,15 @@ export function ErpProvider({ children }) {
   const [purchaseOrders, setPurchaseOrders] = useState(savedLocal?.purchaseOrders || INITIAL_PURCHASE_ORDERS);
   const [supplierInvoices, setSupplierInvoices] = useState(savedLocal?.supplierInvoices || []);
   const [dispatches, setDispatches] = useState(savedLocal?.dispatches || INITIAL_DISPATCHES);
+  const [materialRequests, setMaterialRequests] = useState(savedLocal?.materialRequests || INITIAL_MATERIAL_REQUESTS);
+  const [vendors, setVendors] = useState(savedLocal?.vendors || INITIAL_VENDORS);
+  const [procurementOrders, setProcurementOrders] = useState(
+    savedLocal?.procurementOrders || INITIAL_PROCUREMENT_ORDERS
+  );
+  const [materialReceipts, setMaterialReceipts] = useState(savedLocal?.materialReceipts || INITIAL_MATERIAL_RECEIPTS);
+  const [procurementNotifications, setProcurementNotifications] = useState(
+    savedLocal?.procurementNotifications || INITIAL_PROCUREMENT_NOTIFICATIONS
+  );
   const [auditLogs, setAuditLogs] = useState(savedLocal?.auditLogs || INITIAL_AUDIT_LOGS);
   const [toasts, setToasts] = useState([]);
 
@@ -235,6 +251,11 @@ export function ErpProvider({ children }) {
     setPurchaseOrders(data.purchaseOrders || []);
     setSupplierInvoices(data.supplierInvoices || []);
     setDispatches(data.dispatches || []);
+    setMaterialRequests(data.materialRequests || []);
+    setVendors(data.vendors || []);
+    setProcurementOrders(data.procurementOrders || []);
+    setMaterialReceipts(data.materialReceipts || []);
+    setProcurementNotifications(data.procurementNotifications || []);
     setAuditLogs(data.auditLogs || []);
   }, []);
 
@@ -359,6 +380,11 @@ export function ErpProvider({ children }) {
           purchaseOrders,
           supplierInvoices,
           dispatches,
+          materialRequests,
+          vendors,
+          procurementOrders,
+          materialReceipts,
+          procurementNotifications,
           auditLogs
         })
       );
@@ -388,6 +414,11 @@ export function ErpProvider({ children }) {
     purchaseOrders,
     supplierInvoices,
     dispatches,
+    materialRequests,
+    vendors,
+    procurementOrders,
+    materialReceipts,
+    procurementNotifications,
     auditLogs
   ]);
 
@@ -506,6 +537,7 @@ export function ErpProvider({ children }) {
     saveAuthSession(null);
     setCurrentUser(null);
     setIsAuthenticated(false);
+    setActivePage('dashboard');
   };
 
   const toggleRolePermission = async (roleId, moduleId) => {
@@ -2512,6 +2544,255 @@ export function ErpProvider({ children }) {
     return true;
   };
 
+  // ── Material Request & Non-Priced Purchase Order Procurement ──────────────
+  const fetchAssignedProjectsForMr = async ({ allAssigned = false } = {}) => {
+    if (backendConnected) {
+      try {
+        const res = await api.get(`/material-requests/assigned-projects${allAssigned ? '?allAssigned=1' : ''}`);
+        return Array.isArray(res?.projects) ? res.projects : [];
+      } catch (e) {
+        syncError(e, 'Failed to load assigned projects');
+        return [];
+      }
+    }
+    const uid = currentUser?.id;
+    const uname = String(currentUser?.name || '').trim().toLowerCase();
+    const ulogin = String(currentUser?.username || '').trim().toLowerCase();
+    const isOperator = currentUser?.roleId === 'role-operator';
+    return jobs
+      .filter((j) => !['Cancelled', 'Closed'].includes(j.status))
+      .filter((j) => {
+        if (!isOperator && allAssigned) return Boolean(String(j.assignedTechnician || '').trim());
+        if (j.assignedTechnicianId && uid && j.assignedTechnicianId === uid) return true;
+        const t = String(j.assignedTechnician || '').trim().toLowerCase();
+        return t && ((uname && t === uname) || (ulogin && t === ulogin) || (uid && t === uid.toLowerCase()));
+      })
+      .map((j) => {
+        const cust = customers.find((c) => c.id === j.customerId);
+        return {
+          jobId: j.id,
+          jobNumber: j.jobNumber,
+          projectName: j.partName,
+          projectLocation: j.siteLocation || cust?.address || cust?.state || 'Site Location Pending',
+          customerName: cust?.companyName || '',
+          assignedTechnician: j.assignedTechnician || currentUser?.name || '',
+          assignedTechnicianId: j.assignedTechnicianId || currentUser?.id || '',
+          status: j.status,
+          requestDate: todayISO()
+        };
+      });
+  };
+
+  const submitMaterialRequest = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/material-requests', { ...payload, actor: actorPayload });
+        await refreshFromBackend({ silent: true });
+        if (item) {
+          addToast(`Material Request ${item.requestNumber} submitted for Admin review`, 'success');
+        }
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to submit Material Request');
+        return null;
+      }
+    }
+    addToast('Backend database connection is required to submit Material Requests.', 'error');
+    return null;
+  };
+
+  const updateMaterialRequestStatus = async (id, status, remarks = '') => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.patch(`/material-requests/${id}/status`, { status, remarks, actor: actorPayload });
+        await refreshFromBackend({ silent: true });
+        addToast(`${id} marked ${status}`, 'info');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to update Material Request status');
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const reviewMaterialRequest = async (id, payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.post(`/material-requests/${id}/review`, { ...payload, actor: actorPayload });
+        await refreshFromBackend({ silent: true });
+        if (item) {
+          addToast(`${item.requestNumber} review saved (${item.status})`, 'success');
+        }
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save Material Request review');
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const addVendor = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/procurement/vendors', { ...payload, actor: actorPayload });
+        if (item) {
+          setVendors((prev) => upsertById(prev, item));
+          addToast(`Vendor "${item.vendorName}" added`, 'success');
+        }
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to add vendor');
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const updateVendor = async (id, payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.put(`/procurement/vendors/${id}`, { ...payload, actor: actorPayload });
+        if (item) {
+          setVendors((prev) => prev.map((v) => (v.id === id ? item : v)));
+          addToast(`Vendor "${item.vendorName}" updated`, 'success');
+        }
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to update vendor');
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const toggleVendorStatus = async (id, nextStatus) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.patch(`/procurement/vendors/${id}/status`, { status: nextStatus, actor: actorPayload });
+        if (item) {
+          setVendors((prev) => prev.map((v) => (v.id === id ? item : v)));
+          addToast(`Vendor "${item.vendorName}" is now ${item.status}`, 'info');
+        }
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to change vendor status');
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const createProcurementPo = async (payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/procurement/purchase-orders', { ...payload, actor: actorPayload });
+        await refreshFromBackend({ silent: true });
+        if (item) {
+          addToast(`Purchase Order ${item.poNumber} generated for ${item.vendorName}`, 'success');
+        }
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to generate Purchase Order');
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const updateProcurementPo = async (id, payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.put(`/procurement/purchase-orders/${id}`, { ...payload, actor: actorPayload });
+        await refreshFromBackend({ silent: true });
+        if (item) {
+          addToast(`Purchase Order ${item.poNumber} updated`, 'success');
+        }
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to update Purchase Order');
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const sendProcurementPo = async (id, payload) => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.post(`/procurement/purchase-orders/${id}/send`, { ...payload, actor: actorPayload });
+        await refreshFromBackend({ silent: true });
+        if (item) {
+          addToast(`Purchase Order ${item.poNumber} marked Sent to Vendor`, 'success');
+        }
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to send Purchase Order');
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const updateProcurementPoStatus = async (id, status, remarks = '') => {
+    if (backendConnected) {
+      try {
+        const { item } = await api.patch(`/procurement/purchase-orders/${id}/status`, {
+          status,
+          remarks,
+          actor: actorPayload
+        });
+        await refreshFromBackend({ silent: true });
+        if (item) {
+          addToast(`${item.poNumber} status updated to ${status}`, 'info');
+        }
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to update PO status');
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const recordProcurementReceipt = async (poId, payload) => {
+    if (backendConnected) {
+      try {
+        const res = await api.post(`/procurement/purchase-orders/${poId}/receipts`, { ...payload, actor: actorPayload });
+        await refreshFromBackend({ silent: true });
+        if (res?.item) {
+          addToast(`Receipt ${res.receiptNumber} recorded (${res.item.status})`, 'success');
+        }
+        return res;
+      } catch (e) {
+        syncError(e, 'Failed to record material receipt');
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const markProcurementNotificationRead = async (notifId) => {
+    if (!backendConnected) return;
+    try {
+      await api.patch(`/procurement/notifications/${notifId}/read`, {});
+      setProcurementNotifications((prev) => prev.map((n) => (n.id === notifId ? { ...n, isRead: true } : n)));
+    } catch {
+      // ignore non-critical notification read errors
+    }
+  };
+
+  const markAllProcurementNotificationsRead = async () => {
+    if (!backendConnected) return;
+    try {
+      await api.patch('/procurement/notifications/read-all', {});
+      setProcurementNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    } catch {
+      // ignore non-critical notification read errors
+    }
+  };
+
   // Live computed metrics & notifications
   const computed = useMemo(() => {
     const invoiceDetails = invoices.map((inv) => {
@@ -2596,6 +2877,17 @@ export function ErpProvider({ children }) {
     ];
 
     const notifications = [
+      ...procurementNotifications
+        .filter((pn) => !pn.isRead)
+        .map((pn) => ({
+          id: `n-mr-${pn.id}`,
+          notifId: pn.id,
+          requestId: pn.requestId,
+          severity: 'warning',
+          title: `${pn.title} (${pn.materialCount} material${pn.materialCount === 1 ? '' : 's'})`,
+          subtitle: `${pn.technicianName} · ${pn.projectName} (${pn.projectLocation}) · ${pn.submissionDate}`,
+          targetPage: 'procurement'
+        })),
       ...delayedJobsList.map((j) => ({
         id: `n-del-${j.id}`,
         severity: 'danger',
@@ -2662,7 +2954,7 @@ export function ErpProvider({ children }) {
       jobCostMap,
       notifications
     };
-  }, [invoices, customers, suppliers, expenses, jobs, stockTransactions, toolingLogs, materials, tooling, amcContracts]);
+  }, [invoices, customers, suppliers, expenses, jobs, stockTransactions, toolingLogs, materials, tooling, amcContracts, procurementNotifications]);
 
   return (
     <ErpContext.Provider
@@ -2749,6 +3041,25 @@ export function ErpProvider({ children }) {
         addDispatch,
         updateDispatch,
         deleteDispatch,
+        materialRequests,
+        vendors,
+        procurementOrders,
+        materialReceipts,
+        procurementNotifications,
+        fetchAssignedProjectsForMr,
+        submitMaterialRequest,
+        updateMaterialRequestStatus,
+        reviewMaterialRequest,
+        addVendor,
+        updateVendor,
+        toggleVendorStatus,
+        createProcurementPo,
+        updateProcurementPo,
+        sendProcurementPo,
+        updateProcurementPoStatus,
+        recordProcurementReceipt,
+        markProcurementNotificationRead,
+        markAllProcurementNotificationsRead,
         auditLogs,
         toasts,
         addToast,

@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { BrandLogo } from '../components/BrandLogo';
+import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import {
   COMPANY_INFO,
   computeGstSplit,
@@ -10,19 +11,38 @@ import {
   formatINR,
   formatINRDecimal,
   getStatusBadgeClass,
+  mapBoqItemsToInvoiceItems,
   numberToIndianWords,
   sanitizePhoneInput
 } from '../utils/formatters';
 import { buildInvoiceShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
 
-export function BillingPage() {
-  const { computed, customers, jobs, payments, addCustomer, addInvoice, updateInvoice, recordPayment, addToast } = useErp();
+export function BillingPage({ launchTab, onClearLaunchTab }) {
+  const { computed, customers, jobs, quotations, payments, addCustomer, addInvoice, updateInvoice, recordPayment, addToast } = useErp();
 
-  const [tab, setTab] = useState('invoices');
+  const [tab, setTab] = useState(launchTab || 'proforma');
   const [showInvModal, setShowInvModal] = useState(false);
+
+  useEffect(() => {
+    if (launchTab) {
+      setTab(launchTab);
+      onClearLaunchTab?.();
+    }
+  }, [launchTab, onClearLaunchTab]);
+
+  const proformaInvoices = useMemo(
+    () => computed.invoiceDetails.filter((i) => i.docType === 'Proforma'),
+    [computed.invoiceDetails]
+  );
+  const taxInvoices = useMemo(
+    () => computed.invoiceDetails.filter((i) => i.docType !== 'Proforma'),
+    [computed.invoiceDetails]
+  );
+  const visibleInvoices = tab === 'tax' ? taxInvoices : proformaInvoices;
   const [editingInvId, setEditingInvId] = useState(null);
   const [payTarget, setPayTarget] = useState(null);
   const [previewInv, setPreviewInv] = useState(null);
+  const [rowDetail, setRowDetail] = useState(null);
   const [saving, setSaving] = useState(false);
   const [showQuickCust, setShowQuickCust] = useState(customers.length === 0);
   const [quickCust, setQuickCust] = useState({
@@ -186,8 +206,11 @@ export function BillingPage() {
       </div>
 
       <div className="tabs no-print">
-        <button type="button" className={`tab-btn ${tab === 'invoices' ? 'active' : ''}`} onClick={() => setTab('invoices')}>
-          Invoices &amp; Proforma ({computed.invoiceDetails.length})
+        <button type="button" className={`tab-btn ${tab === 'proforma' ? 'active' : ''}`} onClick={() => setTab('proforma')}>
+          Proforma Invoices ({proformaInvoices.length})
+        </button>
+        <button type="button" className={`tab-btn ${tab === 'tax' ? 'active' : ''}`} onClick={() => setTab('tax')}>
+          Tax Invoices ({taxInvoices.length})
         </button>
         <button type="button" className={`tab-btn ${tab === 'receipts' ? 'active' : ''}`} onClick={() => setTab('receipts')}>
           Payment Receipts ({payments.length})
@@ -197,7 +220,7 @@ export function BillingPage() {
         </button>
       </div>
 
-      {tab === 'invoices' && (
+      {(tab === 'proforma' || tab === 'tax') && (
         <div className="card table-wrap no-print">
           <table className="table">
             <thead>
@@ -214,8 +237,51 @@ export function BillingPage() {
               </tr>
             </thead>
             <tbody>
-              {computed.invoiceDetails.map((inv) => (
-                <tr key={inv.id}>
+              {visibleInvoices.map((inv) => (
+                <tr
+                  key={inv.id}
+                  className="clickable-row"
+                  onClick={(e) => {
+                    if (shouldIgnoreRowClick(e)) return;
+                    const invItems =
+                      Array.isArray(inv.items) && inv.items.length > 0
+                        ? inv.items
+                        : [{ description: inv.description || 'HVAC Supply & Installation', hsn: '8415', qty: inv.quantity || 1, unit: 'NOS', rate: inv.rate || inv.taxable }];
+                    setRowDetail({
+                      title: `${inv.docType === 'Proforma' ? 'Proforma Invoice' : 'Tax Invoice'} — ${inv.invoiceNumber}`,
+                      subtitle: `${inv.customer?.companyName || 'Customer'} · ${formatDate(inv.date)}`,
+                      badge: inv.status,
+                      fields: [
+                        { label: 'Invoice Number', value: inv.invoiceNumber, mono: true },
+                        { label: 'Document Type', value: inv.docType === 'Proforma' ? 'Proforma Invoice' : 'GST Tax Invoice' },
+                        { label: 'Date / Due Date', value: `${formatDate(inv.date)} · Due: ${formatDate(inv.dueDate)}`, mono: true },
+                        { label: 'Customer', value: inv.customer?.companyName },
+                        { label: 'Customer GSTIN', value: inv.customer?.gstNumber, mono: true },
+                        { label: 'Place of Supply', value: inv.placeOfSupply || inv.customer?.state },
+                        { label: 'Job / Site Ref', value: inv.jobId || 'Direct', mono: true },
+                        { label: 'Buyer Order #', value: inv.buyerOrderNo, mono: true },
+                        { label: 'Taxable Value', value: formatINRDecimal(inv.taxable), mono: true },
+                        { label: inv.isIntraState ? 'CGST + SGST' : 'IGST', value: formatINRDecimal(inv.isIntraState ? inv.totalTax : inv.igst), mono: true },
+                        { label: 'Grand Total', value: formatINRDecimal(inv.grandTotal), mono: true, color: 'var(--accent)' },
+                        { label: 'Paid / Balance Due', value: `${formatINRDecimal(inv.paidAmount)} paid · ${formatINRDecimal(inv.balance)} due`, mono: true, color: inv.balance > 0 ? 'var(--rose)' : 'var(--emerald)' }
+                      ],
+                      itemsTitle: `Line Items (${invItems.length})`,
+                      itemColumns: [
+                        { key: 'description', label: 'Description' },
+                        { key: 'hsn', label: 'HSN/SAC', mono: true },
+                        { key: 'qty', label: 'Qty', align: 'right', mono: true, render: (r) => `${r.qty} ${r.unit || 'NOS'}` },
+                        { key: 'rate', label: 'Rate', align: 'right', mono: true, render: (r) => formatINRDecimal(r.rate) },
+                        { key: 'amount', label: 'Amount', align: 'right', mono: true, render: (r) => formatINRDecimal(Number(r.qty || 0) * Number(r.rate || 0)) }
+                      ],
+                      items: invItems,
+                      notes: inv.notes,
+                      actions: [
+                        { label: 'Edit Invoice', variant: 'secondary', onClick: () => openEditInvModal(inv) },
+                        { label: 'Open Invoice PDF', variant: 'primary', onClick: () => setPreviewInv(inv) }
+                      ]
+                    });
+                  }}
+                >
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <span className="mono" style={{ fontWeight: 700 }}>{inv.invoiceNumber}</span>
@@ -267,10 +333,14 @@ export function BillingPage() {
                   </td>
                 </tr>
               ))}
-              {computed.invoiceDetails.length === 0 && (
+              {visibleInvoices.length === 0 && (
                 <tr>
                   <td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
-                    No invoices or proforma bills generated yet.
+                    {tab === 'proforma'
+                      ? 'No proforma invoices generated yet.'
+                      : tab === 'tax'
+                      ? 'No tax invoices generated yet.'
+                      : 'No invoices or proforma bills generated yet.'}
                   </td>
                 </tr>
               )}
@@ -296,7 +366,28 @@ export function BillingPage() {
               {payments.map((p) => {
                 const cust = customers.find((c) => c.id === p.customerId);
                 return (
-                  <tr key={p.id}>
+                  <tr
+                    key={p.id}
+                    className="clickable-row"
+                    onClick={() =>
+                      setRowDetail({
+                        title: `Payment Receipt — ${p.id}`,
+                        subtitle: `${formatDate(p.date)} · ${cust?.companyName || 'Customer'}`,
+                        badge: p.mode,
+                        badgeClass: 'badge-emerald',
+                        fields: [
+                          { label: 'Receipt #', value: p.id, mono: true },
+                          { label: 'Date', value: formatDate(p.date), mono: true },
+                          { label: 'Customer', value: cust?.companyName },
+                          { label: 'Invoice #', value: p.invoiceId, mono: true },
+                          { label: 'Payment Mode', value: p.mode },
+                          { label: 'Transaction Reference', value: p.reference, mono: true },
+                          { label: 'Amount Received', value: formatINRDecimal(p.amount), mono: true, color: 'var(--emerald)' }
+                        ],
+                        notes: p.notes
+                      })
+                    }
+                  >
                     <td className="mono">{p.id}</td>
                     <td className="mono">{formatDate(p.date)}</td>
                     <td style={{ fontWeight: 600 }}>{cust?.companyName}</td>
@@ -334,7 +425,26 @@ export function BillingPage() {
             </thead>
             <tbody>
               {customerOutstanding.map((c) => (
-                <tr key={c.id}>
+                <tr
+                  key={c.id}
+                  className="clickable-row"
+                  onClick={() =>
+                    setRowDetail({
+                      title: `Customer Receivable Summary — ${c.companyName}`,
+                      badge: c.balance > 0 ? 'Balance Due' : 'Settled',
+                      badgeClass: c.balance > 0 ? 'badge-rose' : 'badge-emerald',
+                      fields: [
+                        { label: 'Customer', value: c.companyName },
+                        { label: 'Customer Code', value: c.customerCode, mono: true },
+                        { label: 'GSTIN', value: c.gstNumber, mono: true },
+                        { label: 'State', value: c.state },
+                        { label: 'Total Billed', value: formatINRDecimal(c.billed), mono: true },
+                        { label: 'Total Received', value: formatINRDecimal(c.paid), mono: true, color: 'var(--emerald)' },
+                        { label: 'Outstanding Balance', value: formatINRDecimal(c.balance), mono: true, color: c.balance > 0 ? 'var(--rose)' : 'var(--emerald)' }
+                      ]
+                    })
+                  }
+                >
                   <td style={{ fontWeight: 600 }}>{c.companyName}</td>
                   <td className="mono" style={{ fontSize: 12 }}>{c.gstNumber} ({c.state})</td>
                   <td className="text-right mono">{formatINRDecimal(c.billed)}</td>
@@ -344,10 +454,14 @@ export function BillingPage() {
                   </td>
                 </tr>
               ))}
-              {computed.invoiceDetails.length === 0 && (
+              {visibleInvoices.length === 0 && (
                 <tr>
                   <td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
-                    No invoices or proforma bills generated yet.
+                    {tab === 'proforma'
+                      ? 'No proforma invoices generated yet.'
+                      : tab === 'tax'
+                      ? 'No tax invoices generated yet.'
+                      : 'No invoices or proforma bills generated yet.'}
                   </td>
                 </tr>
               )}
@@ -435,6 +549,7 @@ export function BillingPage() {
                   ? await updateInvoice(editingInvId, payload)
                   : await addInvoice(payload);
                 if (saved) {
+                  setTab(saved.docType === 'Proforma' ? 'proforma' : 'tax');
                   setShowInvModal(false);
                   setEditingInvId(null);
                 }
@@ -460,20 +575,34 @@ export function BillingPage() {
                   const jobId = e.target.value;
                   const j = jobs.find((x) => x.id === jobId);
                   if (j) {
+                    const linkedQtn = (quotations || []).find(
+                      (q) =>
+                        q.convertedJobId === j.id ||
+                        (j.partDescription && q.quotationNumber && j.partDescription.includes(q.quotationNumber)) ||
+                        (j.customerPoNumber && q.quotationNumber && j.customerPoNumber === `PO-${q.quotationNumber}`)
+                    );
+                    const rawItems =
+                      Array.isArray(linkedQtn?.items) && linkedQtn.items.length > 0
+                        ? linkedQtn.items
+                        : Array.isArray(j.items) && j.items.length > 0
+                        ? j.items
+                        : null;
+                    const mappedItems = mapBoqItemsToInvoiceItems(rawItems, {
+                      discountPercent: linkedQtn?.discountPercent || 0,
+                      fallbackDescription: j.partName,
+                      fallbackQty: j.quantity,
+                      fallbackRate: j.ratePerPiece
+                    });
                     setInvForm((prev) => ({
                       ...prev,
                       jobId: j.id,
                       customerId: j.customerId || prev.customerId,
                       referenceNo: j.customerPoNumber,
-                      items: [
-                        {
-                          description: j.partName,
-                          hsn: '9987',
-                          qty: j.quantity,
-                          unit: 'nos',
-                          rate: j.ratePerPiece
-                        }
-                      ]
+                      gstRate:
+                        linkedQtn?.gstRate !== undefined && linkedQtn?.gstRate !== null
+                          ? Number(linkedQtn.gstRate)
+                          : prev.gstRate,
+                      items: mappedItems
                     }));
                   } else {
                     setInvForm((prev) => ({ ...prev, jobId: '' }));
@@ -603,11 +732,17 @@ export function BillingPage() {
 
             <div className="form-group">
               <label className="form-label">GST Rate (%)</label>
-              <select className="select" value={invForm.gstRate} onChange={(e) => setInvForm({ ...invForm, gstRate: e.target.value })}>
-                <option value={18}>18%</option>
-                <option value={28}>28%</option>
-                <option value={12}>12%</option>
-              </select>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                required
+                className="input mono"
+                placeholder="e.g. 18"
+                value={invForm.gstRate}
+                onChange={(e) => setInvForm({ ...invForm, gstRate: e.target.value })}
+              />
             </div>
             <div className="form-group">
               <label className="form-label">Payment Due Date</label>
@@ -688,6 +823,11 @@ export function BillingPage() {
         <Modal
           large
           printable
+          printTitle={
+            String(previewInv.invoiceNumber || '').includes('-')
+              ? previewInv.invoiceNumber
+              : `${previewInv.docType === 'Proforma' ? 'Proforma' : 'Invoice'}-${previewInv.invoiceNumber || 'doc'}`
+          }
           title={`${previewInv.docType === 'Proforma' ? 'PROFORMA INVOICE' : 'TAX INVOICE'} — ${previewInv.invoiceNumber}`}
           onClose={() => setPreviewInv(null)}
           footer={
@@ -914,6 +1054,8 @@ export function BillingPage() {
           })()}
         </Modal>
       )}
+
+      <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );
 }

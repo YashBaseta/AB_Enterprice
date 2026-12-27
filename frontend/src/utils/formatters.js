@@ -269,15 +269,28 @@ export function validateGstinFormat(value) {
   return { valid: true, gstin, stateCode, error: null };
 }
 
+export const PROCUREMENT_MATERIAL_CATEGORIES = [
+  'VRF / AC Units',
+  'Copper Piping & Fittings',
+  'MS / CHW Piping',
+  'Ducting & Grilles',
+  'Insulation & Cladding',
+  'Electrical & Control Cables',
+  'Drain Piping & Accessories',
+  'Fasteners, Supports & Consumables'
+];
+
+export const PROCUREMENT_UOMS = ['Nos', 'Meters', 'Feet', 'Kg', 'Sets', 'Boxes', 'Coils', 'Lengths', 'Rolls', 'Liters'];
+
 export function getStatusBadgeClass(status) {
   const s = (status || '').toLowerCase();
-  if (['completed', 'dispatched', 'paid', 'passed', 'approved', 'received', 'active', 'running'].includes(s)) {
+  if (['completed', 'dispatched', 'paid', 'passed', 'approved', 'received', 'fully received', 'active', 'running'].includes(s)) {
     return 'badge-emerald';
   }
-  if (['work in progress', 'sent', 'partial', 'converted', 'ordered', 'scheduled', 'proforma', 'tax invoice'].includes(s)) {
+  if (['work in progress', 'sent', 'sent to vendor', 'acknowledged', 'partial', 'partially approved', 'partially ordered', 'partially received', 'converted', 'ordered', 'po generated', 'scheduled', 'proforma', 'tax invoice'].includes(s)) {
     return 'badge-cyan';
   }
-  if (['testing & commissioning', 'po received', 'conditional', 'pm due', 'maintenance', 'pending'].includes(s)) {
+  if (['testing & commissioning', 'po received', 'conditional', 'pm due', 'maintenance', 'pending', 'pending admin review', 'under review'].includes(s)) {
     return 'badge-amber';
   }
   if (['material pending', 'quotation', 'enquiry', 'site survey', 'draft', 'idle'].includes(s)) {
@@ -287,4 +300,38 @@ export function getStatusBadgeClass(status) {
     return 'badge-rose';
   }
   return 'badge-neutral';
+}
+
+export function mapBoqItemsToInvoiceItems(
+  rawItems,
+  { discountPercent = 0, gstRate = null, fallbackDescription = 'HVAC Scope', fallbackQty = 1, fallbackRate = 0 } = {}
+) {
+  const discFactor = 1 - Number(discountPercent || 0) / 100;
+  const parsedGst = gstRate !== null && gstRate !== undefined ? Number(gstRate) : undefined;
+  const items = Array.isArray(rawItems) && rawItems.length > 0 ? rawItems : null;
+  if (!items) {
+    return [
+      {
+        description: fallbackDescription,
+        hsn: '9987',
+        qty: Number(fallbackQty || 1),
+        unit: 'nos',
+        rate: Number(fallbackRate || 0),
+        ...(parsedGst !== undefined ? { gstRate: parsedGst } : {})
+      }
+    ];
+  }
+  return items.map((it) => {
+    const spec = it.size || it.tonnage || '';
+    const desc = [it.description, spec ? `(${spec})` : ''].filter(Boolean).join(' ').trim();
+    const rawRate = Number(it.supplyRate ?? it.equipRate ?? it.rate ?? 0) + Number(it.instaRate ?? it.installRate ?? 0);
+    return {
+      description: desc || fallbackDescription,
+      hsn: it.hsn || (it.section === 'HIGH SIDE' ? '8415' : '9987'),
+      qty: Number(it.qty || 1),
+      unit: it.unit || 'nos',
+      rate: Math.round(rawRate * discFactor * 100) / 100,
+      ...(parsedGst !== undefined ? { gstRate: parsedGst } : {})
+    };
+  });
 }

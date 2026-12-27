@@ -6,6 +6,8 @@ const { pool, initDatabase, checkDatabase, hashPassword, verifyPassword, createA
 const { createGstService } = require('./services/gst/gstService');
 const { createGstRouter } = require('./routes/gstRoutes');
 const { parsePdfDispatchItems } = require('./services/dispatchFileParser');
+const { fetchProcurementBootstrap } = require('./services/procurementService');
+const { createProcurementRouter } = require('./routes/procurementRoutes');
 
 const app = express();
 app.disable('x-powered-by');
@@ -321,7 +323,9 @@ const mapJob = (r) => ({
   status: r.status,
   specialInstructions: r.special_instructions,
   attachments: r.attachments || [],
-  quotationId: r.quotation_id
+  quotationId: r.quotation_id,
+  assignedTechnician: r.assigned_technician || '',
+  assignedTechnicianId: r.assigned_technician_id || ''
 });
 
 const mapSiteLog = (r) => ({
@@ -501,10 +505,12 @@ async function fetchBootstrapData(auth = null, client = pool) {
     };
   });
 
+  const procurementData = await fetchProcurementBootstrap(client, auth);
+
   return {
     roles: d.roles || [],
     users: usersList,
-    customers: hasAny('dashboard', 'customers', 'quotations', 'jobs', 'machines', 'dispatch', 'billing', 'expenses', 'reports')
+    customers: hasAny('dashboard', 'customers', 'quotations', 'jobs', 'machines', 'material_requests', 'procurement', 'dispatch', 'billing', 'expenses', 'reports')
       ? (d.customers || []).map(mapCustomer)
       : [],
     suppliers: hasAny('dashboard', 'suppliers', 'materials', 'reports')
@@ -519,7 +525,7 @@ async function fetchBootstrapData(auth = null, client = pool) {
     serviceInvoices: hasAny('dashboard', 'machines', 'billing', 'reports')
       ? (d.service_invoices || []).map(mapServiceInvoice)
       : [],
-    materials: hasAny('dashboard', 'materials', 'suppliers', 'reports')
+    materials: hasAny('dashboard', 'materials', 'suppliers', 'material_requests', 'procurement', 'reports')
       ? (d.materials || []).map(mapMaterial)
       : [],
     stockTransactions: hasAny('dashboard', 'materials', 'expenses', 'reports')
@@ -534,7 +540,7 @@ async function fetchBootstrapData(auth = null, client = pool) {
     quotations: hasAny('dashboard', 'quotations', 'reports')
       ? (d.quotations || []).map(mapQuotation)
       : [],
-    jobs: hasAny('dashboard', 'jobs', 'customers', 'production', 'dispatch', 'billing', 'tooling', 'materials', 'expenses', 'reports')
+    jobs: hasAny('dashboard', 'jobs', 'customers', 'production', 'dispatch', 'billing', 'tooling', 'materials', 'material_requests', 'procurement', 'expenses', 'reports')
       ? (d.jobs || []).map(mapJob)
       : [],
     productionEntries: hasAny('dashboard', 'production', 'jobs', 'reports')
@@ -558,7 +564,8 @@ async function fetchBootstrapData(auth = null, client = pool) {
     dispatches: hasAny('dispatch', 'jobs', 'reports')
       ? (d.dispatches || []).map(mapDispatch)
       : [],
-    auditLogs: hasAny('dashboard', 'users') ? (d.audit_logs || []) : []
+    auditLogs: hasAny('dashboard', 'users') ? (d.audit_logs || []) : [],
+    ...procurementData
   };
 }
 
@@ -728,6 +735,16 @@ function requireAnyModule(modules = []) {
 
 app.use('/api', requireAuth);
 app.use('/api/gst', requireAnyModule(['customers', 'suppliers']), createGstRouter(gstService));
+app.use(
+  '/api',
+  createProcurementRouter({
+    withTx,
+    requireAnyModule,
+    writeAudit,
+    validatePhone10,
+    validateEmail
+  })
+);
 
 app.get('/api/bootstrap', async (req, res) => {
   try {
@@ -1245,8 +1262,8 @@ app.post('/api/jobs', requireAnyModule(['jobs']), withTx(async (req, client) => 
   }
   const jobNum = await nextCode(client, 'JOB-2026-', 'jobs', 'job_number');
   const { rows } = await client.query(
-    `INSERT INTO jobs (id, job_number, customer_id, customer_po_number, business_line, part_name, drawing_number, drawing_revision, part_description, material_grade, raw_material_size, site_location, quantity, completed_qty, rejected_qty, machine_id, operations, rate_per_piece, estimated_cost_per_piece, estimated_machining_time_hrs, start_date, expected_delivery_date, actual_completion_date, priority, status, special_instructions, attachments, quotation_id)
-     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 0, 0, $13, $14, $15, $16, $17, $18, $19, '', $20, $21, $22, $23, $24) RETURNING *`,
+    `INSERT INTO jobs (id, job_number, customer_id, customer_po_number, business_line, part_name, drawing_number, drawing_revision, part_description, material_grade, raw_material_size, site_location, quantity, completed_qty, rejected_qty, machine_id, operations, rate_per_piece, estimated_cost_per_piece, estimated_machining_time_hrs, start_date, expected_delivery_date, actual_completion_date, priority, status, special_instructions, attachments, quotation_id, assigned_technician, assigned_technician_id)
+     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 0, 0, $13, $14, $15, $16, $17, $18, $19, '', $20, $21, $22, $23, $24, $25, $26) RETURNING *`,
     [
       jobNum,
       nullableId(p.customerId),
@@ -1271,7 +1288,9 @@ app.post('/api/jobs', requireAnyModule(['jobs']), withTx(async (req, client) => 
       p.status || 'PO Received',
       p.specialInstructions || '',
       JSON.stringify(Array.isArray(p.attachments) ? p.attachments : []),
-      p.quotationId || ''
+      p.quotationId || '',
+      String(p.assignedTechnician || '').trim(),
+      String(p.assignedTechnicianId || '').trim()
     ]
   );
   await writeAudit(client, 'Projects & Jobs', 'Job Created', `Created ${jobNum} (${partName})`, p.actor);
@@ -1290,15 +1309,31 @@ app.patch('/api/jobs/:id', requireAnyModule(['jobs']), withTx(async (req, client
     nextStatus === 'Completed' && !existing.actual_completion_date
       ? todayISO()
       : existing.actual_completion_date || '';
+  const nextAssignedTechnician =
+    u.assignedTechnician !== undefined
+      ? String(u.assignedTechnician || '').trim()
+      : existing.assigned_technician || '';
+  const nextAssignedTechnicianId =
+    u.assignedTechnicianId !== undefined
+      ? String(u.assignedTechnicianId || '').trim()
+      : existing.assigned_technician_id || '';
 
   const { rows } = await client.query(
     `UPDATE jobs SET
       status = $1,
-      actual_completion_date = $2
-     WHERE id = $3 RETURNING *`,
-    [nextStatus, nextActualDate, id]
+      actual_completion_date = $2,
+      assigned_technician = $3,
+      assigned_technician_id = $4
+     WHERE id = $5 RETURNING *`,
+    [nextStatus, nextActualDate, nextAssignedTechnician, nextAssignedTechnicianId, id]
   );
-  await writeAudit(client, 'Projects & Jobs', 'Job Updated', `Updated ${id}${u.status ? ` → ${u.status}` : ''}`, u.actor);
+  const auditChanges = [
+    u.status ? `Status → ${u.status}` : '',
+    u.assignedTechnician !== undefined ? `Technician → ${nextAssignedTechnician || 'Unassigned'}` : ''
+  ]
+    .filter(Boolean)
+    .join(', ');
+  await writeAudit(client, 'Projects & Jobs', 'Job Updated', `Updated ${id}${auditChanges ? ` (${auditChanges})` : ''}`, u.actor);
   return { item: mapJob(rows[0]) };
 }));
 

@@ -348,6 +348,63 @@ export function buildInvoiceShare({ inv }) {
   };
 }
 
+export function buildEwayBillShare({ ewb, customer, totals }) {
+  const itemsList = Array.isArray(ewb.items) ? ewb.items : [];
+  const itemLines = itemsList.slice(0, 8).map((it, idx) => {
+    const amt = Number(it.qty || 0) * Number(it.rate || 0);
+    return `${idx + 1}. ${it.description} (HSN ${it.hsn || '8415'}, ${it.qty} ${it.unit || 'NOS'}) - ${formatINRDecimal(amt)}`;
+  });
+  if (itemsList.length > 8) {
+    itemLines.push(`...and ${itemsList.length - 8} more item(s)`);
+  }
+
+  const refLabel = ewb.portalEwbNo || ewb.ewbNumber;
+  const party = {
+    name: ewb.toName || customer?.companyName || 'Consignee',
+    contact: customer?.contactPerson || '',
+    phone: customer?.whatsapp || customer?.mobile || '',
+    email: customer?.email || '',
+    gstin: ewb.toGstin || customer?.gstNumber || '',
+    address: ewb.toAddress || customer?.address || ''
+  };
+
+  const hsns = Array.from(new Set(itemsList.map((it) => String(it.hsn || '').trim()).filter(Boolean)));
+  const hsnText = ewb.hsnOverride || (hsns.length > 1 ? `${hsns[0]} - ( +${hsns.length - 1} )` : hsns[0] || '8415');
+  const transporterText = [ewb.transporterId, ewb.transporterName].filter(Boolean).join(' & ') || '-';
+
+  const lines = [
+    `PART - A SLIP (E-WAY BILL): ${refLabel}${ewb.portalEwbNo && ewb.ewbNumber ? ` (Ref: ${ewb.ewbNumber})` : ''}`,
+    `Entered Date: ${ewb.enteredAt || formatDate(ewb.date)}`,
+    ewb.enteredBy ? `Entered By: ${ewb.enteredBy}` : '',
+    `Portal: ${ewb.portal || '1'} | Distance: ${ewb.distanceKm || 0} Kms`,
+    `Document No: ${ewb.docNumber || '-'} | Document Date: ${formatDate(ewb.docDate || ewb.date)}`,
+    `Transaction Type: ${ewb.transactionType || 'Bill To - Ship To'}`,
+    `Reason for Transportation: ${ewb.supplyType || 'Outward'} - ${ewb.subType || 'Supply'}`,
+    '',
+    ...formatPartyLines('Recipient / Consignee', party),
+    `Place of Delivery: ${[ewb.toAddress, [ewb.toState, ewb.toPincode].filter(Boolean).join('-')].filter(Boolean).join(', ')}`,
+    '',
+    'Consignment Goods:',
+    ...itemLines,
+    '',
+    `HSN Code: ${hsnText}`,
+    `Value of Goods: ${formatINRDecimal(totals?.grandTotal || 0)} (Taxable: ${formatINRDecimal(totals?.taxable || 0)} + GST: ${formatINRDecimal(totals?.totalTax || 0)})`,
+    `Transporter: ${transporterText}${ewb.vehicleNumber ? ` | Vehicle: ${ewb.vehicleNumber}` : ''}`,
+    '',
+    `Please find attached Part - A Slip (${refLabel}.pdf).`,
+    '',
+    `Regards,\n${COMPANY_INFO.name}\nM: ${COMPANY_INFO.phones}`
+  ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''));
+
+  return {
+    fileName: refLabel || 'E-Way-Bill',
+    email: customer?.email || '',
+    phone: customer?.whatsapp || customer?.mobile || '',
+    subject: `E-Way Bill ${refLabel} — ${ewb.toName || ''} (${COMPANY_INFO.name})`,
+    text: lines.join('\n')
+  };
+}
+
 export function buildPurchaseOrderShare({ po, supplier }) {
   const poItems =
     Array.isArray(po.items) && po.items.length > 0

@@ -434,6 +434,26 @@ if (!QA_DATABASE_URL) {
     assert.equal(finalRec2.data.item.status, 'Fully Received');
     assert.equal(finalRec2.data.materialRequest.status, 'Completed');
 
+    // 10. Standalone Direct Non-Priced PO with custom added items (zero pricing preserved)
+    const directPoRes = await api('POST', '/procurement/purchase-orders', {
+      vendorName: `Direct Custom Vendor ${uidSuffix}`,
+      projectName: `Store Replenishment ${uidSuffix}`,
+      deliveryAddress: 'AB Enterprise Store, Ahmedabad',
+      items: [
+        {
+          materialName: 'Silver Brazing Rod',
+          specifications: '5% Ag HVAC Grade',
+          orderedQty: 25,
+          unit: 'Nos'
+        }
+      ]
+    }, ownerToken);
+    assert.equal(directPoRes.status, 200);
+    assert.equal(directPoRes.data.item.materialRequestId, '');
+    assert.equal(directPoRes.data.item.items.length, 1);
+    assert.equal(directPoRes.data.item.items[0].materialName, 'Silver Brazing Rod');
+    assert.deepEqual(findPricingKeys(directPoRes.data.item), []);
+
     const dashRes = await api('GET', '/procurement/dashboard', undefined, ownerToken);
     assert.equal(dashRes.status, 200);
     assert.ok(dashRes.data.totalRequests >= 2);

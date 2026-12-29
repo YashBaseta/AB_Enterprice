@@ -18,6 +18,7 @@ import {
   sanitizePhoneInput
 } from '../utils/formatters';
 import { buildQuotationShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
+import { buildQuotationItemOptions } from '../utils/savedItemOptions';
 
 const TRADING_BUSINESS_LINE = 'HVAC & Material Trading';
 
@@ -220,6 +221,31 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
     const stateName = cust?.state || fallbackState;
     const gst = computeGstSplit(taxable, stateName, qtn.gstRate);
     return { cust, gross, discount, taxable, ...gst };
+  };
+
+  const previousQuotationItemOptions = useMemo(
+    () => buildQuotationItemOptions(quotations),
+    [quotations]
+  );
+
+  const applySavedLineItem = (idx, itemData) => {
+    if (!itemData) return;
+    setForm((prev) => ({
+      ...prev,
+      items: prev.items.map((row, i) =>
+        i === idx
+          ? {
+              ...row,
+              section: itemData.section ?? row.section,
+              description: itemData.description,
+              size: itemData.size ?? '',
+              unit: itemData.unit ?? row.unit,
+              supplyRate: Number(itemData.supplyRate ?? 0),
+              instaRate: Number(itemData.instaRate ?? 0)
+            }
+          : row
+      )
+    }));
   };
 
   const updateLine = (idx, key, value) => {
@@ -742,6 +768,11 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
                   + Add Line Item
                 </button>
               </div>
+              {previousQuotationItemOptions.length > 0 && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  Select any previously quoted item from the Description dropdown ({previousQuotationItemOptions.length} saved) to auto-fill specs &amp; rates, or type a new item manually.
+                </div>
+              )}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div className="boq-line-grid line-grid-header">
                   <span>Section</span>
@@ -764,16 +795,20 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
                       value={it.section ?? ''}
                       onChange={(e) => updateLine(idx, 'section', e.target.value)}
                     />
-                    <input
-                      className="input"
+                    <ComboInput
                       required
+                      wideMenu
+                      filterOnType
+                      value={it.description}
+                      onChange={(val) => updateLine(idx, 'description', val)}
+                      onSelectOption={(opt) => applySavedLineItem(idx, opt.data)}
+                      options={previousQuotationItemOptions}
                       placeholder={
                         it.section === 'TRADING'
                           ? 'Supply of AC Unit / Copper / Material...'
                           : 'SITC of 4 Way 1.5 TR Cassette...'
                       }
-                      value={it.description}
-                      onChange={(e) => updateLine(idx, 'description', e.target.value)}
+                      ariaLabel="Toggle BOQ item options"
                     />
                     <input
                       className="input"

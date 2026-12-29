@@ -1,6 +1,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const {
+  MATERIAL_CATEGORIES,
   MR_TRANSITIONS,
   PO_TRANSITIONS,
   todayISO,
@@ -680,19 +681,21 @@ function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validat
       const mrId = String(p.materialRequestId || '').trim();
       const vendorId = String(p.vendorId || '').trim();
       const manualVendorName = String(p.vendorName || '').trim();
-      if (!mrId) throw Object.assign(new Error('Material Request ID is required.'), { statusCode: 400 });
       if (!vendorId && !manualVendorName) {
         throw Object.assign(new Error('Please select or enter a vendor name.'), { statusCode: 400 });
       }
 
-      const mrRes = await client.query('SELECT * FROM material_requests WHERE id = $1 FOR UPDATE', [mrId]);
-      const mr = mrRes.rows[0];
-      if (!mr) throw Object.assign(new Error('Material Request not found.'), { statusCode: 404 });
-      if (!['Approved', 'Partially Approved', 'PO Generated', 'Partially Ordered', 'Partially Received'].includes(mr.status)) {
-        throw Object.assign(
-          new Error(`Cannot generate PO while Material Request is "${mr.status}". Only approved requests can be ordered.`),
-          { statusCode: 400 }
-        );
+      let mr = null;
+      if (mrId) {
+        const mrRes = await client.query('SELECT * FROM material_requests WHERE id = $1 FOR UPDATE', [mrId]);
+        mr = mrRes.rows[0];
+        if (!mr) throw Object.assign(new Error('Material Request not found.'), { statusCode: 404 });
+        if (!['Approved', 'Partially Approved', 'PO Generated', 'Partially Ordered', 'Partially Received'].includes(mr.status)) {
+          throw Object.assign(
+            new Error(`Cannot generate PO while Material Request is "${mr.status}". Only approved requests can be ordered.`),
+            { statusCode: 400 }
+          );
+        }
       }
 
       let vendor = null;
@@ -743,72 +746,102 @@ function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validat
             paymentTerms: ''
           };
 
-      const mrItemsRes = await client.query(
-        'SELECT * FROM material_request_items WHERE material_request_id = $1 FOR UPDATE',
-        [mrId]
-      );
-      const mrItemMap = new Map(mrItemsRes.rows.map((it) => [it.id, it]));
+      let mrItemMap = new Map();
+      let alreadyOrderedMap = new Map();
+      if (mr) {
+        const mrItemsRes = await client.query(
+          'SELECT * FROM material_request_items WHERE material_request_id = $1 FOR UPDATE',
+          [mr.id]
+        );
+        mrItemMap = new Map(mrItemsRes.rows.map((it) => [it.id, it]));
 
-      const activeOrdRes = await client.query(
-        `SELECT pi.material_request_item_id, COALESCE(SUM(pi.ordered_qty), 0)::numeric AS ordered_total
-         FROM procurement_po_items pi
-         JOIN procurement_purchase_orders po ON po.id = pi.purchase_order_id
-         WHERE po.material_request_id = $1 AND po.status <> 'Cancelled'
-         GROUP BY pi.material_request_item_id`,
-        [mrId]
-      );
-      const alreadyOrderedMap = new Map(activeOrdRes.rows.map((r) => [r.material_request_item_id, Number(r.ordered_total || 0)]));
+        const activeOrdRes = await client.query(
+          `SELECT pi.material_request_item_id, COALESCE(SUM(pi.ordered_qty), 0)::numeric AS ordered_total
+           FROM procurement_po_items pi
+           JOIN procurement_purchase_orders po ON po.id = pi.purchase_order_id
+           WHERE po.material_request_id = $1 AND po.status <> 'Cancelled' AND pi.material_request_item_id IS NOT NULL
+           GROUP BY pi.material_request_item_id`,
+          [mr.id]
+        );
+        alreadyOrderedMap = new Map(activeOrdRes.rows.map((r) => [r.material_request_item_id, Number(r.ordered_total || 0)]));
+      }
 
       const rawLines = Array.isArray(p.items) ? p.items : [];
       if (rawLines.length === 0) {
-        throw Object.assign(new Error('Select at least one approved material with quantity > 0.'), { statusCode: 400 });
+        throw Object.assign(new Error('Add at least one material item with quantity > 0.'), { statusCode: 400 });
       }
 
       const seenLineItemIds = new Set();
       const validatedLines = [];
       for (const line of rawLines) {
         const mrItemId = String(line.materialRequestItemId || '').trim();
-        if (seenLineItemIds.has(mrItemId)) {
-          throw Object.assign(new Error('Duplicate material line item in the same Purchase Order.'), { statusCode: 400 });
-        }
-        seenLineItemIds.add(mrItemId);
-        const mrItem = mrItemMap.get(mrItemId);
-        if (!mrItem) {
-          throw Object.assign(new Error('Referenced material line item does not belong to this Material Request.'), {
-            statusCode: 400
+        if (mrItemId) {
+          if (!mr) {
+            throw Object.assign(new Error('Select a Material Request when ordering Material Request items.'), { statusCode: 400 });
+          }
+          if (seenLineItemIds.has(mrItemId)) {
+            throw Object.assign(new Error('Duplicate material line item in the same Purchase Order.'), { statusCode: 400 });
+          }
+          seenLineItemIds.add(mrItemId);
+          const mrItem = mrItemMap.get(mrItemId);
+          if (!mrItem) {
+            throw Object.assign(new Error('Referenced material line item does not belong to this Material Request.'), {
+              statusCode: 400
+            });
+          }
+          if (mrItem.item_status !== 'Approved' || Number(mrItem.approved_qty) <= 0) {
+            throw Object.assign(new Error(`"${mrItem.material_name}" is not approved for Purchase Order generation.`), {
+              statusCode: 400
+            });
+          }
+          const orderedQty = Number(line.orderedQty);
+          if (!Number.isFinite(orderedQty) || orderedQty <= 0) {
+            throw Object.assign(new Error(`Ordered quantity for "${mrItem.material_name}" must be greater than zero.`), {
+              statusCode: 400
+            });
+          }
+          const prevOrdered = alreadyOrderedMap.get(mrItemId) || 0;
+          const remaining = Number(mrItem.approved_qty) - prevOrdered;
+          if (orderedQty > remaining) {
+            throw Object.assign(
+              new Error(
+                `Duplicate / over-order prevented: "${mrItem.material_name}" has only ${Math.max(0, remaining)} ${mrItem.unit} remaining from approved quantity (${mrItem.approved_qty}).`
+              ),
+              { statusCode: 400 }
+            );
+          }
+          validatedLines.push({
+            mrItemId,
+            materialName: mrItem.material_name,
+            materialCategory: mrItem.material_category,
+            description: mrItem.description,
+            specifications: String(line.specifications ?? mrItem.specifications ?? '').trim(),
+            orderedQty,
+            unit: mrItem.unit,
+            remarks: String(line.remarks || '').trim()
+          });
+        } else {
+          const materialName = String(line.materialName || '').trim();
+          if (!materialName) {
+            throw Object.assign(new Error('Material Name is required for added items.'), { statusCode: 400 });
+          }
+          const orderedQty = Number(line.orderedQty);
+          if (!Number.isFinite(orderedQty) || orderedQty <= 0) {
+            throw Object.assign(new Error(`Ordered quantity for "${materialName}" must be greater than zero.`), {
+              statusCode: 400
+            });
+          }
+          validatedLines.push({
+            mrItemId: null,
+            materialName,
+            materialCategory: String(line.materialCategory || '').trim() || MATERIAL_CATEGORIES[0],
+            description: String(line.description || '').trim(),
+            specifications: String(line.specifications || '').trim(),
+            orderedQty,
+            unit: String(line.unit || '').trim() || 'Nos',
+            remarks: String(line.remarks || '').trim()
           });
         }
-        if (mrItem.item_status !== 'Approved' || Number(mrItem.approved_qty) <= 0) {
-          throw Object.assign(new Error(`"${mrItem.material_name}" is not approved for Purchase Order generation.`), {
-            statusCode: 400
-          });
-        }
-        const orderedQty = Number(line.orderedQty);
-        if (!Number.isFinite(orderedQty) || orderedQty <= 0) {
-          throw Object.assign(new Error(`Ordered quantity for "${mrItem.material_name}" must be greater than zero.`), {
-            statusCode: 400
-          });
-        }
-        const prevOrdered = alreadyOrderedMap.get(mrItemId) || 0;
-        const remaining = Number(mrItem.approved_qty) - prevOrdered;
-        if (orderedQty > remaining) {
-          throw Object.assign(
-            new Error(
-              `Duplicate / over-order prevented: "${mrItem.material_name}" has only ${Math.max(0, remaining)} ${mrItem.unit} remaining from approved quantity (${mrItem.approved_qty}).`
-            ),
-            { statusCode: 400 }
-          );
-        }
-        validatedLines.push({
-          mrItemId,
-          materialName: mrItem.material_name,
-          materialCategory: mrItem.material_category,
-          description: mrItem.description,
-          specifications: String(line.specifications ?? mrItem.specifications ?? '').trim(),
-          orderedQty,
-          unit: mrItem.unit,
-          remarks: String(line.remarks || '').trim()
-        });
       }
 
       const poNumber = await nextSeqCode(client, 'PO-2026-', 'procurement_purchase_orders', 'po_number', 4);
@@ -820,6 +853,11 @@ function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validat
         '3) Damaged or non-conforming materials will be rejected at site.\n' +
         '4) This is a non-priced procurement Purchase Order strictly for material supply & delivery scheduling.';
 
+      const poProjectName = mr ? mr.project_name : (String(p.projectName || '').trim() || 'Direct Material Procurement');
+      const poProjectLocation = mr
+        ? mr.project_location
+        : String(p.projectLocation || p.deliveryAddress || '').trim();
+
       await client.query(
         `INSERT INTO procurement_purchase_orders
           (id, po_number, material_request_id, request_number, project_id, project_name, project_location, technician_name,
@@ -830,12 +868,12 @@ function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validat
         [
           poId,
           poNumber,
-          mr.id,
-          mr.request_number,
-          mr.job_id,
-          mr.project_name,
-          mr.project_location,
-          mr.technician_name,
+          mr ? mr.id : null,
+          mr ? mr.request_number : '',
+          mr ? mr.job_id : String(p.projectId || '').trim(),
+          poProjectName,
+          poProjectLocation,
+          mr ? mr.technician_name : String(p.technicianName || '').trim(),
           vendorSnapshot.id,
           vendorSnapshot.name,
           vendorSnapshot.company,
@@ -846,7 +884,7 @@ function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validat
           vendorSnapshot.gst,
           todayISO(),
           String(p.expectedDeliveryDate || '').trim(),
-          String(p.deliveryAddress || mr.project_location || '').trim(),
+          String(p.deliveryAddress || poProjectLocation || '').trim(),
           String(p.paymentTerms || vendorSnapshot.paymentTerms || '').trim(),
           String(p.deliveryInstructions || '').trim(),
           String(p.remarks || '').trim(),
@@ -866,7 +904,7 @@ function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validat
           [
             poiId,
             poId,
-            ln.mrItemId,
+            ln.mrItemId || null,
             ln.materialName,
             ln.materialCategory,
             ln.description,
@@ -887,8 +925,16 @@ function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validat
         `Generated ${poNumber} for vendor ${vendorSnapshot.name} (${validatedLines.length} items)`,
         p.actor
       );
-      await recalculateMrProcurementStatus(client, mr.id, p.actor, `Generated PO ${poNumber}`);
-      await writeAudit(client, 'Material Procurement', 'Non-Priced PO Generated', `${poNumber} → ${vendorSnapshot.name} (${mr.request_number})`, p.actor);
+      if (mr) {
+        await recalculateMrProcurementStatus(client, mr.id, p.actor, `Generated PO ${poNumber}`);
+      }
+      await writeAudit(
+        client,
+        'Material Procurement',
+        'Non-Priced PO Generated',
+        `${poNumber} → ${vendorSnapshot.name} (${mr ? mr.request_number : 'Direct PO'})`,
+        p.actor
+      );
 
       const boot = await fetchProcurementBootstrap(client, req.auth);
       return { item: (boot.procurementOrders || []).find((o) => o.id === poId) };
@@ -949,62 +995,99 @@ function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validat
 
       if (Array.isArray(p.items)) {
         if (p.items.length === 0) throw Object.assign(new Error('PO must have at least one item.'), { statusCode: 400 });
-        const mrItemsRes = await client.query('SELECT * FROM material_request_items WHERE material_request_id = $1 FOR UPDATE', [
-          po.material_request_id
-        ]);
-        const mrItemMap = new Map(mrItemsRes.rows.map((it) => [it.id, it]));
-        const otherOrdRes = await client.query(
-          `SELECT pi.material_request_item_id, COALESCE(SUM(pi.ordered_qty), 0)::numeric AS ordered_total
-           FROM procurement_po_items pi
-           JOIN procurement_purchase_orders o ON o.id = pi.purchase_order_id
-           WHERE o.material_request_id = $1 AND o.id <> $2 AND o.status <> 'Cancelled'
-           GROUP BY pi.material_request_item_id`,
-          [po.material_request_id, id]
-        );
-        const otherOrderedMap = new Map(otherOrdRes.rows.map((r) => [r.material_request_item_id, Number(r.ordered_total || 0)]));
+        let mrItemMap = new Map();
+        let otherOrderedMap = new Map();
+        if (po.material_request_id) {
+          const mrItemsRes = await client.query('SELECT * FROM material_request_items WHERE material_request_id = $1 FOR UPDATE', [
+            po.material_request_id
+          ]);
+          mrItemMap = new Map(mrItemsRes.rows.map((it) => [it.id, it]));
+          const otherOrdRes = await client.query(
+            `SELECT pi.material_request_item_id, COALESCE(SUM(pi.ordered_qty), 0)::numeric AS ordered_total
+             FROM procurement_po_items pi
+             JOIN procurement_purchase_orders o ON o.id = pi.purchase_order_id
+             WHERE o.material_request_id = $1 AND o.id <> $2 AND o.status <> 'Cancelled' AND pi.material_request_item_id IS NOT NULL
+             GROUP BY pi.material_request_item_id`,
+            [po.material_request_id, id]
+          );
+          otherOrderedMap = new Map(otherOrdRes.rows.map((r) => [r.material_request_item_id, Number(r.ordered_total || 0)]));
+        }
 
         await client.query('DELETE FROM procurement_po_items WHERE purchase_order_id = $1', [id]);
         for (let i = 0; i < p.items.length; i += 1) {
           const line = p.items[i];
-          const mrItem = mrItemMap.get(line.materialRequestItemId);
-          if (!mrItem || mrItem.item_status !== 'Approved') {
-            throw Object.assign(new Error('Invalid or unapproved Material Request line item.'), { statusCode: 400 });
-          }
-          const qty = Number(line.orderedQty);
-          const rem = Number(mrItem.approved_qty) - (otherOrderedMap.get(mrItem.id) || 0);
-          if (!Number.isFinite(qty) || qty <= 0 || qty > rem) {
-            throw Object.assign(new Error(`Invalid ordered quantity (${qty}) for "${mrItem.material_name}" (max ${rem}).`), {
-              statusCode: 400
-            });
-          }
+          const mrItemId = String(line.materialRequestItemId || '').trim();
           const poiId = `POI-${id}-${String(i + 1).padStart(2, '0')}-${crypto.randomBytes(2).toString('hex')}`;
-          await client.query(
-            `INSERT INTO procurement_po_items
-              (id, purchase_order_id, material_request_item_id, material_name, material_category, description, specifications, ordered_qty, unit, received_qty, damaged_qty, remarks)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,0,$10)`,
-            [
-              poiId,
-              id,
-              mrItem.id,
-              mrItem.material_name,
-              mrItem.material_category,
-              mrItem.description,
-              String(line.specifications ?? mrItem.specifications ?? '').trim(),
-              qty,
-              mrItem.unit,
-              String(line.remarks || '').trim()
-            ]
-          );
+          if (mrItemId) {
+            const mrItem = mrItemMap.get(mrItemId);
+            if (!mrItem || mrItem.item_status !== 'Approved') {
+              throw Object.assign(new Error('Invalid or unapproved Material Request line item.'), { statusCode: 400 });
+            }
+            const qty = Number(line.orderedQty);
+            const rem = Number(mrItem.approved_qty) - (otherOrderedMap.get(mrItem.id) || 0);
+            if (!Number.isFinite(qty) || qty <= 0 || qty > rem) {
+              throw Object.assign(new Error(`Invalid ordered quantity (${qty}) for "${mrItem.material_name}" (max ${rem}).`), {
+                statusCode: 400
+              });
+            }
+            await client.query(
+              `INSERT INTO procurement_po_items
+                (id, purchase_order_id, material_request_item_id, material_name, material_category, description, specifications, ordered_qty, unit, received_qty, damaged_qty, remarks)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,0,$10)`,
+              [
+                poiId,
+                id,
+                mrItem.id,
+                mrItem.material_name,
+                mrItem.material_category,
+                mrItem.description,
+                String(line.specifications ?? mrItem.specifications ?? '').trim(),
+                qty,
+                mrItem.unit,
+                String(line.remarks || '').trim()
+              ]
+            );
+          } else {
+            const materialName = String(line.materialName || '').trim();
+            const qty = Number(line.orderedQty);
+            if (!materialName) {
+              throw Object.assign(new Error('Material Name is required for added items.'), { statusCode: 400 });
+            }
+            if (!Number.isFinite(qty) || qty <= 0) {
+              throw Object.assign(new Error(`Invalid ordered quantity (${qty}) for "${materialName}".`), { statusCode: 400 });
+            }
+            await client.query(
+              `INSERT INTO procurement_po_items
+                (id, purchase_order_id, material_request_item_id, material_name, material_category, description, specifications, ordered_qty, unit, received_qty, damaged_qty, remarks)
+               VALUES ($1,$2,NULL,$3,$4,$5,$6,$7,$8,0,0,$9)`,
+              [
+                poiId,
+                id,
+                materialName,
+                String(line.materialCategory || '').trim() || MATERIAL_CATEGORIES[0],
+                String(line.description || '').trim(),
+                String(line.specifications || '').trim(),
+                qty,
+                String(line.unit || '').trim() || 'Nos',
+                String(line.remarks || '').trim()
+              ]
+            );
+          }
         }
       }
+
+      const nextProjectName =
+        !po.material_request_id && p.projectName !== undefined
+          ? String(p.projectName || '').trim() || po.project_name
+          : po.project_name;
 
       await client.query(
         `UPDATE procurement_purchase_orders SET
           vendor_id = $1, vendor_name = $2, vendor_company = $3, vendor_contact = $4,
           vendor_email = $5, vendor_phone = $6, vendor_address = $7, vendor_gst = $8,
-          expected_delivery_date = $9, delivery_address = $10, payment_terms = $11,
-          delivery_instructions = $12, remarks = $13, updated_at = $14
-         WHERE id = $15`,
+          project_name = $9, expected_delivery_date = $10, delivery_address = $11, payment_terms = $12,
+          delivery_instructions = $13, remarks = $14, updated_at = $15
+         WHERE id = $16`,
         [
           nextVendor.id,
           nextVendor.name,
@@ -1014,6 +1097,7 @@ function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validat
           nextVendor.phone,
           nextVendor.address,
           nextVendor.gst,
+          nextProjectName,
           String(p.expectedDeliveryDate ?? po.expected_delivery_date ?? '').trim(),
           String(p.deliveryAddress ?? po.delivery_address ?? '').trim(),
           String(p.paymentTerms ?? po.payment_terms ?? '').trim(),
@@ -1025,7 +1109,9 @@ function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validat
       );
 
       await addPoHistory(client, id, po.status, po.status, 'PO Edited', 'Updated PO specifications / quantities', p.actor);
-      await recalculateMrProcurementStatus(client, po.material_request_id, p.actor, `Edited PO ${po.po_number}`);
+      if (po.material_request_id) {
+        await recalculateMrProcurementStatus(client, po.material_request_id, p.actor, `Edited PO ${po.po_number}`);
+      }
 
       const boot = await fetchProcurementBootstrap(client, req.auth);
       return { item: (boot.procurementOrders || []).find((o) => o.id === id) };

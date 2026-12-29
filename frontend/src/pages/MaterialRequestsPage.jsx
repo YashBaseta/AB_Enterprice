@@ -11,6 +11,7 @@ import {
   PROCUREMENT_UOMS,
   todayISO
 } from '../utils/formatters';
+import { buildMaterialRequestItemOptions } from '../utils/savedItemOptions';
 
 const MR_FILTER_STATUSES = [
   'All',
@@ -89,10 +90,28 @@ export function MaterialRequestsPage() {
     [assignedProjects, selectedJobId]
   );
 
-  const materialNameSuggestions = useMemo(
-    () => Array.from(new Set((materials || []).map((m) => m.name).filter(Boolean))),
-    [materials]
+  const savedMaterialItemOptions = useMemo(
+    () => buildMaterialRequestItemOptions({ materialRequests, materials }),
+    [materialRequests, materials]
   );
+
+  const applySavedMaterialItem = (idx, data) => {
+    if (!data) return;
+    setLines((prev) =>
+      prev.map((it, i) =>
+        i === idx
+          ? {
+              ...it,
+              materialName: data.materialName || it.materialName,
+              materialCategory: data.materialCategory || it.materialCategory,
+              specifications: data.specifications ?? it.specifications,
+              description: data.description ?? it.description,
+              unit: data.unit || it.unit
+            }
+          : it
+      )
+    );
+  };
 
   const filteredRequests = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -505,9 +524,12 @@ export function MaterialRequestsPage() {
                           <label className="form-label">Material Name *</label>
                           <ComboInput
                             required
+                            wideMenu
+                            filterOnType
                             value={ln.materialName}
                             onChange={(val) => updateLine(idx, 'materialName', val)}
-                            options={materialNameSuggestions}
+                            onSelectOption={(opt) => applySavedMaterialItem(idx, opt.data)}
+                            options={savedMaterialItemOptions}
                             placeholder="e.g. Copper Pipe 1/2 inch"
                             ariaLabel={`Material Name row ${idx + 1}`}
                           />

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
@@ -19,6 +19,7 @@ import {
   todayISO
 } from '../utils/formatters';
 import { buildPurchaseOrderShare, buildSupplierInvoiceShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
+import { buildSupplierInvoiceItemOptions, buildSupplierPoItemOptions } from '../utils/savedItemOptions';
 
 export function SuppliersPage() {
   const {
@@ -174,6 +175,28 @@ export function SuppliersPage() {
     setPoForm((prev) => ({
       ...prev,
       items: prev.items.map((it, i) => (i === idx ? { ...it, ...patch } : it))
+    }));
+  };
+
+  const savedPoItemOptions = useMemo(
+    () => buildSupplierPoItemOptions({ purchaseOrders, materials }),
+    [purchaseOrders, materials]
+  );
+
+  const applySavedPoItem = (idx, data) => {
+    if (!data) return;
+    setPoForm((prev) => ({
+      ...prev,
+      items: prev.items.map((it, i) =>
+        i === idx
+          ? {
+              ...it,
+              materialId: data.materialId ?? it.materialId,
+              itemName: data.itemName || it.itemName,
+              unitPrice: Number(data.unitPrice ?? it.unitPrice ?? 0)
+            }
+          : it
+      )
     }));
   };
 
@@ -374,6 +397,30 @@ export function SuppliersPage() {
     setSupInvForm((prev) => ({
       ...prev,
       items: prev.items.map((it, i) => (i === idx ? { ...it, ...patch } : it))
+    }));
+  };
+
+  const savedSupInvItemOptions = useMemo(
+    () => buildSupplierInvoiceItemOptions({ supplierInvoices, purchaseOrders, materials }),
+    [supplierInvoices, purchaseOrders, materials]
+  );
+
+  const applySavedSupInvItem = (idx, data) => {
+    if (!data) return;
+    setSupInvForm((prev) => ({
+      ...prev,
+      items: prev.items.map((it, i) =>
+        i === idx
+          ? {
+              ...it,
+              materialId: data.materialId ?? it.materialId,
+              description: data.description || it.description,
+              hsn: data.hsn ?? it.hsn,
+              unit: data.unit ?? it.unit,
+              rate: Number(data.rate ?? it.rate ?? 0)
+            }
+          : it
+      )
     }));
   };
 
@@ -1051,6 +1098,11 @@ export function SuppliersPage() {
                   + Add Item
                 </button>
               </div>
+              {savedPoItemOptions.length > 0 && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  Tip: Pick a previously ordered item or catalog material from Line Material / Description to auto-fill price, or type a new one manually.
+                </div>
+              )}
               <div className="po-line-grid line-grid-header" style={{ marginBottom: 4 }}>
                 <span>Material Master</span>
                 <span>Line Material / Description *</span>
@@ -1087,12 +1139,16 @@ export function SuppliersPage() {
                           </option>
                         ))}
                       </select>
-                      <input
-                        className="input"
+                      <ComboInput
                         required
+                        wideMenu
+                        filterOnType
                         placeholder="Enter material / item name *"
                         value={it.itemName}
-                        onChange={(e) => updatePoItem(idx, { itemName: e.target.value })}
+                        onChange={(val) => updatePoItem(idx, { itemName: val })}
+                        onSelectOption={(opt) => applySavedPoItem(idx, opt.data)}
+                        options={savedPoItemOptions}
+                        ariaLabel="Toggle PO Material options"
                       />
                       <input
                         type="number"
@@ -1548,6 +1604,11 @@ export function SuppliersPage() {
                   + Add Item
                 </button>
               </div>
+              {savedSupInvItemOptions.length > 0 && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  Tip: Select any previously billed, ordered, or catalog item from Description to auto-fill HSN, unit, and rate, or type manually.
+                </div>
+              )}
               <div className="sup-inv-line-grid line-grid-header" style={{ marginBottom: 4 }}>
                 <span>Material Master</span>
                 <span>Description *</span>
@@ -1581,12 +1642,16 @@ export function SuppliersPage() {
                         </option>
                       ))}
                     </select>
-                    <input
-                      className="input"
+                    <ComboInput
                       required
+                      wideMenu
+                      filterOnType
                       placeholder="Item / material description *"
                       value={it.description}
-                      onChange={(e) => updateSupInvItem(idx, { description: e.target.value })}
+                      onChange={(val) => updateSupInvItem(idx, { description: val })}
+                      onSelectOption={(opt) => applySavedSupInvItem(idx, opt.data)}
+                      options={savedSupInvItemOptions}
+                      ariaLabel="Toggle Supplier Invoice Item options"
                     />
                     <input
                       className="input mono"

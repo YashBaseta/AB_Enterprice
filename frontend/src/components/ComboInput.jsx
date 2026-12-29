@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 export function ComboInput({
   value,
   onChange,
+  onSelectOption,
   options = [],
   type = 'text',
   required = false,
@@ -11,20 +12,35 @@ export function ComboInput({
   step,
   placeholder = '',
   className = 'input',
-  ariaLabel = 'Toggle options'
+  ariaLabel = 'Toggle options',
+  filterOnType = false,
+  wideMenu = false
 }) {
   const [open, setOpen] = useState(false);
+  const [filterActive, setFilterActive] = useState(false);
 
   const normalizedOptions = options.map((opt) =>
     typeof opt === 'object' && opt !== null ? opt : { value: opt, label: String(opt) }
   );
 
+  const q = String(value || '').trim().toLowerCase();
+  const visibleOptions =
+    filterOnType && filterActive && q
+      ? normalizedOptions.filter(
+          (opt) =>
+            String(opt.label || '').toLowerCase().includes(q) ||
+            String(opt.meta || '').toLowerCase().includes(q) ||
+            String(opt.value || '').toLowerCase().includes(q)
+        )
+      : normalizedOptions;
+
   return (
     <div
-      style={{ position: 'relative', display: 'flex', alignItems: 'center' }}
+      style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '100%', minWidth: 0 }}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) {
           setOpen(false);
+          setFilterActive(false);
         }
       }}
     >
@@ -35,15 +51,34 @@ export function ComboInput({
         step={step}
         required={required}
         className={className}
-        style={{ paddingRight: 34 }}
+        style={{ paddingRight: 34, minWidth: 0 }}
         placeholder={placeholder}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          const nextVal = e.target.value;
+          onChange(nextVal);
+          if (filterOnType && nextVal.trim()) {
+            const lq = nextVal.trim().toLowerCase();
+            const hasMatch = normalizedOptions.some(
+              (opt) =>
+                String(opt.label || '').toLowerCase().includes(lq) ||
+                String(opt.meta || '').toLowerCase().includes(lq)
+            );
+            setFilterActive(true);
+            setOpen(hasMatch);
+          } else if (filterOnType) {
+            setFilterActive(false);
+            setOpen(false);
+          }
+        }}
       />
       <button
         type="button"
         aria-label={ariaLabel}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setFilterActive(false);
+          setOpen((v) => !v);
+        }}
         style={{
           position: 'absolute',
           right: 4,
@@ -69,29 +104,43 @@ export function ComboInput({
             position: 'absolute',
             top: 'calc(100% + 4px)',
             left: 0,
-            width: '100%',
+            minWidth: '100%',
+            width: wideMenu ? 'max-content' : '100%',
+            maxWidth: wideMenu ? 'min(440px, calc(100vw - 56px))' : '100%',
+            maxHeight: 260,
+            overflowY: 'auto',
             zIndex: 50
           }}
         >
-          {normalizedOptions.length === 0 ? (
+          {visibleOptions.length === 0 ? (
             <div style={{ padding: '8px 12px', fontSize: 12, color: 'var(--text-muted)' }}>
               No saved options — enter manually
             </div>
           ) : (
-            normalizedOptions.map((opt) => {
-              const active = String(value) === String(opt.value);
+            visibleOptions.map((opt) => {
+              const active = !opt.key && String(value) === String(opt.value);
               return (
                 <button
-                  key={String(opt.value)}
+                  key={String(opt.key ?? opt.value)}
                   type="button"
                   className={`status-dropdown-item ${active ? 'active' : ''}`}
+                  style={wideMenu ? { whiteSpace: 'normal', alignItems: 'flex-start' } : undefined}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
-                    onChange(opt.value);
+                    if (onSelectOption) onSelectOption(opt);
+                    else onChange(opt.value);
                     setOpen(false);
+                    setFilterActive(false);
                   }}
                 >
-                  <span>{opt.label}</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                    <span>{opt.label}</span>
+                    {opt.meta && (
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400 }}>
+                        {opt.meta}
+                      </span>
+                    )}
+                  </div>
                   {active && (
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
                       <polyline points="20 6 9 17 4 12" />

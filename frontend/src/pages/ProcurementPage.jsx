@@ -9,15 +9,36 @@ import {
   COMPANY_INFO,
   formatDate,
   getStatusBadgeClass,
+  PROCUREMENT_UOMS,
   sanitizePhoneInput,
   todayISO
 } from '../utils/formatters';
+import {
+  buildProcurementPoCustomItemOptions
+} from '../utils/savedItemOptions';
 import {
   buildProcurementPoShare,
   downloadActivePrintPdf,
   openEmailShare,
   printWithDocumentTitle
 } from '../utils/shareDocument';
+
+function createEmptyCustomPoLine() {
+  return {
+    localKey: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    materialRequestItemId: '',
+    materialName: '',
+    materialCategory: '',
+    description: '',
+    specifications: '',
+    approvedQty: null,
+    remainingQty: null,
+    unit: 'Nos',
+    selected: true,
+    orderedQty: 1,
+    remarks: ''
+  };
+}
 
 const EMPTY_VENDOR = {
   vendorName: '',
@@ -34,6 +55,7 @@ const EMPTY_VENDOR = {
 export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
   const {
     materialRequests,
+    materials,
     vendors,
     procurementOrders,
     materialReceipts,
@@ -75,6 +97,7 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
   const [editingPoId, setEditingPoId] = useState(null);
   const [poForm, setPoForm] = useState({
     materialRequestId: '',
+    projectName: '',
     vendorId: '',
     vendorName: '',
     expectedDeliveryDate: '',
@@ -223,31 +246,49 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
         remarks: ''
       }));
 
+  const savedCustomPoItemOptions = useMemo(
+    () => buildProcurementPoCustomItemOptions({ procurementOrders, materialRequests, materials }),
+    [procurementOrders, materialRequests, materials]
+  );
+
   const openCreatePoModal = (mr = null) => {
     const chosenMr = mr || eligibleMrsForPo[0] || null;
-    if (!chosenMr) {
-      addToast('No approved Material Request has remaining unordered materials.', 'warning');
-      return;
-    }
     const firstVendor = activeVendors[0] || null;
     setEditingPoId(null);
     setPoForm({
-      materialRequestId: chosenMr.id,
+      materialRequestId: chosenMr?.id || '',
+      projectName: chosenMr?.projectName || '',
       vendorId: firstVendor?.id || '',
       vendorName: firstVendor?.vendorName || '',
       expectedDeliveryDate: '',
-      deliveryAddress: chosenMr.projectLocation || '',
+      deliveryAddress: chosenMr?.projectLocation || '',
       paymentTerms: firstVendor?.paymentTerms || 'Net 30 Days',
       deliveryInstructions: '',
       remarks: '',
-      items: buildPoLinesFromMr(chosenMr)
+      items: chosenMr ? buildPoLinesFromMr(chosenMr) : [createEmptyCustomPoLine()]
     });
     setShowPoModal(true);
   };
 
   const openEditPoModal = (po) => {
-    const mr = (materialRequests || []).find((m) => m.id === po.materialRequestId);
-    const lines = (po.items || []).map((pi) => {
+    const mr = po.materialRequestId ? (materialRequests || []).find((m) => m.id === po.materialRequestId) : null;
+    const lines = (po.items || []).map((pi, idx) => {
+      if (!pi.materialRequestItemId) {
+        return {
+          localKey: pi.id || `custom-edit-${idx}`,
+          materialRequestItemId: '',
+          materialName: pi.materialName || '',
+          materialCategory: pi.materialCategory || '',
+          description: pi.description || '',
+          specifications: pi.specifications || '',
+          approvedQty: null,
+          remainingQty: null,
+          unit: pi.unit || 'Nos',
+          selected: true,
+          orderedQty: Number(pi.orderedQty || 1),
+          remarks: pi.remarks || ''
+        };
+      }
       const mrIt = (mr?.items || []).find((x) => x.id === pi.materialRequestItemId);
       const maxAllowed = Number(pi.orderedQty || 0) + Number(mrIt?.remainingApprovedQty || 0);
       return {
@@ -266,7 +307,8 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
     });
     setEditingPoId(po.id);
     setPoForm({
-      materialRequestId: po.materialRequestId,
+      materialRequestId: po.materialRequestId || '',
+      projectName: po.projectName || '',
       vendorId: po.vendorId || '',
       vendorName: po.vendorName || '',
       expectedDeliveryDate: po.expectedDeliveryDate || '',
@@ -274,9 +316,41 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
       paymentTerms: po.paymentTerms || '',
       deliveryInstructions: po.deliveryInstructions || '',
       remarks: po.remarks || '',
-      items: lines
+      items: lines.length > 0 ? lines : [createEmptyCustomPoLine()]
     });
     setShowPoModal(true);
+  };
+
+  const addCustomPoItem = () => {
+    setPoForm((prev) => ({
+      ...prev,
+      items: [...prev.items, createEmptyCustomPoLine()]
+    }));
+  };
+
+  const updatePoItemAt = (targetIdx, patch) => {
+    setPoForm((prev) => ({
+      ...prev,
+      items: prev.items.map((it, i) => (i === targetIdx ? { ...it, ...patch } : it))
+    }));
+  };
+
+  const applySavedCustomPoItem = (targetIdx, data) => {
+    if (!data) return;
+    setPoForm((prev) => ({
+      ...prev,
+      items: prev.items.map((it, i) =>
+        i === targetIdx
+          ? {
+              ...it,
+              materialName: data.materialName || it.materialName,
+              materialCategory: data.materialCategory ?? it.materialCategory,
+              specifications: data.specifications ?? it.specifications,
+              unit: data.unit || it.unit
+            }
+          : it
+      )
+    }));
   };
 
   const openSendPoModal = (po) => {
@@ -795,8 +869,8 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
                           fields: [
                             { label: 'PO Number', value: po.poNumber, mono: true },
                             { label: 'PO Date', value: formatDate(po.poDate), mono: true },
-                            { label: 'Material Request #', value: po.requestNumber, mono: true },
-                            { label: 'Project Name', value: po.projectName },
+                            { label: 'Material Request #', value: po.requestNumber || 'Standalone / Direct PO', mono: true },
+                            { label: 'Project Name', value: po.projectName || 'Direct Material Procurement' },
                             { label: 'Project Location', value: po.projectLocation },
                             { label: 'Vendor Name', value: po.vendorName },
                             { label: 'Vendor Email', value: po.vendorEmail || '—' },
@@ -821,7 +895,9 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
                     >
                       <td>
                         <div className="mono" style={{ fontWeight: 700 }}>{po.poNumber}</div>
-                        <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>MR: {po.requestNumber}</div>
+                        <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                          {po.requestNumber ? `MR: ${po.requestNumber}` : 'Direct / Standalone PO'}
+                        </div>
                       </td>
                       <td>
                         <div style={{ fontWeight: 600 }}>{po.vendorName}</div>
@@ -1443,12 +1519,24 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
                 addToast('Please select or enter a Vendor Name.', 'warning');
                 return;
               }
-              const selectedLines = poForm.items.filter((it) => it.selected && Number(it.orderedQty) > 0);
+              const mrSelectedLines = poForm.items.filter((it) => Boolean(it.materialRequestItemId) && it.selected && Number(it.orderedQty) > 0);
+              const customLines = poForm.items.filter((it) => !it.materialRequestItemId);
+              for (const ln of customLines) {
+                if (!String(ln.materialName || '').trim()) {
+                  addToast('Enter Material Name for every added item (or remove empty rows).', 'warning');
+                  return;
+                }
+                if (!(Number(ln.orderedQty) > 0)) {
+                  addToast(`"${ln.materialName}" order quantity must be greater than zero.`, 'warning');
+                  return;
+                }
+              }
+              const selectedLines = [...mrSelectedLines, ...customLines];
               if (selectedLines.length === 0) {
-                addToast('Select at least one approved material with quantity > 0.', 'warning');
+                addToast('Select or add at least one material with quantity > 0.', 'warning');
                 return;
               }
-              for (const ln of selectedLines) {
+              for (const ln of mrSelectedLines) {
                 if (Number(ln.orderedQty) > Number(ln.remainingQty)) {
                   addToast(`"${ln.materialName}" order qty (${ln.orderedQty}) exceeds remaining approved qty (${ln.remainingQty}).`, 'warning');
                   return;
@@ -1457,7 +1545,8 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
               setSaving(true);
               try {
                 const payload = {
-                  materialRequestId: poForm.materialRequestId,
+                  materialRequestId: poForm.materialRequestId || '',
+                  projectName: poForm.materialRequestId ? undefined : String(poForm.projectName || '').trim(),
                   vendorId: poForm.vendorId,
                   vendorName: String(poForm.vendorName || '').trim(),
                   expectedDeliveryDate: poForm.expectedDeliveryDate,
@@ -1465,12 +1554,25 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
                   paymentTerms: poForm.paymentTerms,
                   deliveryInstructions: poForm.deliveryInstructions,
                   remarks: poForm.remarks,
-                  items: selectedLines.map((ln) => ({
-                    materialRequestItemId: ln.materialRequestItemId,
-                    specifications: ln.specifications,
-                    orderedQty: Number(ln.orderedQty),
-                    remarks: ln.remarks
-                  }))
+                  items: selectedLines.map((ln) =>
+                    ln.materialRequestItemId
+                      ? {
+                          materialRequestItemId: ln.materialRequestItemId,
+                          specifications: ln.specifications,
+                          orderedQty: Number(ln.orderedQty),
+                          remarks: ln.remarks
+                        }
+                      : {
+                          materialRequestItemId: '',
+                          materialName: String(ln.materialName || '').trim(),
+                          materialCategory: ln.materialCategory || '',
+                          description: ln.description || '',
+                          specifications: String(ln.specifications || '').trim(),
+                          orderedQty: Number(ln.orderedQty),
+                          unit: String(ln.unit || '').trim() || 'Nos',
+                          remarks: ln.remarks || ''
+                        }
+                  )
                 };
                 const saved = editingPoId
                   ? await updateProcurementPo(editingPoId, payload)
@@ -1486,23 +1588,33 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
             className="form-grid"
           >
             <div className="form-group">
-              <label className="form-label">Approved Material Request *</label>
+              <label className="form-label">Approved Material Request (Optional)</label>
               <select
                 className="select"
                 disabled={Boolean(editingPoId)}
-                required
                 value={poForm.materialRequestId}
                 onChange={(e) => {
-                  const mr = (materialRequests || []).find((m) => m.id === e.target.value);
-                  setPoForm((prev) => ({
-                    ...prev,
-                    materialRequestId: e.target.value,
-                    deliveryAddress: mr?.projectLocation || prev.deliveryAddress,
-                    items: buildPoLinesFromMr(mr)
-                  }));
+                  const mrId = e.target.value;
+                  const mr = (materialRequests || []).find((m) => m.id === mrId);
+                  setPoForm((prev) => {
+                    const existingCustom = prev.items.filter((it) => !it.materialRequestItemId);
+                    const nextMrRows = mr ? buildPoLinesFromMr(mr) : [];
+                    return {
+                      ...prev,
+                      materialRequestId: mrId,
+                      projectName: mr ? mr.projectName : prev.projectName,
+                      deliveryAddress: mr?.projectLocation || prev.deliveryAddress,
+                      items:
+                        nextMrRows.length > 0
+                          ? [...nextMrRows, ...existingCustom]
+                          : existingCustom.length > 0
+                          ? existingCustom
+                          : [createEmptyCustomPoLine()]
+                    };
+                  });
                 }}
               >
-                <option value="">— Select Approved Request —</option>
+                <option value="">— Standalone / Direct Non-Priced PO —</option>
                 {(editingPoId ? materialRequests : eligibleMrsForPo).map((mr) => (
                   <option key={mr.id} value={mr.id}>
                     {mr.requestNumber} — {mr.projectName} ({mr.technicianName})
@@ -1537,7 +1649,7 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
               />
             </div>
 
-            {selectedPoMr && (
+            {selectedPoMr ? (
               <div className="form-group full card" style={{ padding: 12, background: 'var(--bg-surface-2)', fontSize: 12.5 }}>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
                   <div><strong>MR #:</strong> <span className="mono">{selectedPoMr.requestNumber}</span></div>
@@ -1546,76 +1658,160 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
                   <div><strong>Technician:</strong> {selectedPoMr.technicianName}</div>
                 </div>
               </div>
+            ) : (
+              <div className="form-group full">
+                <label className="form-label">Project / Site Reference (Optional)</label>
+                <input
+                  className="input"
+                  placeholder="e.g. Direct Store Stock / Project Site Name"
+                  value={poForm.projectName}
+                  onChange={(e) => setPoForm({ ...poForm, projectName: e.target.value })}
+                />
+              </div>
             )}
 
             <div className="form-group full">
-              <label className="form-label">Select Materials &amp; Order Quantities (Strictly Non-Priced)</label>
-              <div className="table-wrap card">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Include</th>
-                      <th>Material</th>
-                      <th>Specifications</th>
-                      <th className="text-right">Approved</th>
-                      <th className="text-right">Remaining</th>
-                      <th className="text-right">Order Qty *</th>
-                      <th>Unit</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {poForm.items.map((ln, idx) => (
-                      <tr key={ln.materialRequestItemId}>
-                        <td>
-                          <input
-                            type="checkbox"
-                            checked={ln.selected}
-                            onChange={(e) =>
-                              setPoForm((prev) => ({
-                                ...prev,
-                                items: prev.items.map((it, i) => (i === idx ? { ...it, selected: e.target.checked } : it))
-                              }))
-                            }
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 10, flexWrap: 'wrap' }}>
+                <label className="form-label" style={{ margin: 0 }}>
+                  Select Materials &amp; Order Quantities (Strictly Non-Priced)
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={addCustomPoItem}
+                >
+                  + Add Item
+                </button>
+              </div>
+
+              {poForm.items.some((it) => Boolean(it.materialRequestItemId)) && (
+                <div className="table-wrap card" style={{ marginBottom: poForm.items.some((it) => !it.materialRequestItemId) ? 10 : 0 }}>
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Include</th>
+                        <th>Material</th>
+                        <th>Specifications</th>
+                        <th className="text-right">Approved</th>
+                        <th className="text-right">Remaining</th>
+                        <th className="text-right">Order Qty *</th>
+                        <th>Unit</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {poForm.items.map((ln, idx) => {
+                        if (!ln.materialRequestItemId) return null;
+                        return (
+                          <tr key={ln.materialRequestItemId}>
+                            <td>
+                              <input
+                                type="checkbox"
+                                checked={ln.selected}
+                                onChange={(e) => updatePoItemAt(idx, { selected: e.target.checked })}
+                              />
+                            </td>
+                            <td style={{ fontWeight: 600 }}>{ln.materialName}</td>
+                            <td>
+                              <input
+                                className="input"
+                                value={ln.specifications}
+                                onChange={(e) => updatePoItemAt(idx, { specifications: e.target.value })}
+                              />
+                            </td>
+                            <td className="text-right mono">{ln.approvedQty}</td>
+                            <td className="text-right mono" style={{ color: 'var(--accent)', fontWeight: 600 }}>{ln.remainingQty}</td>
+                            <td className="text-right" style={{ width: 115 }}>
+                              <input
+                                type="number"
+                                min="0.01"
+                                max={ln.remainingQty}
+                                step="any"
+                                disabled={!ln.selected}
+                                className="input mono text-right"
+                                value={ln.orderedQty}
+                                onChange={(e) => updatePoItemAt(idx, { orderedQty: e.target.value })}
+                              />
+                            </td>
+                            <td>{ln.unit}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {poForm.items.some((it) => !it.materialRequestItemId) && (
+                <div className="card" style={{ padding: 12, background: 'var(--bg-surface-2)' }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+                    Added / Custom Items ({poForm.items.filter((it) => !it.materialRequestItemId).length}) — Select from previous items or enter manually
+                  </div>
+                  <div className="proc-po-line-grid line-grid-header" style={{ marginBottom: 4 }}>
+                    <span>Material Name *</span>
+                    <span>Specifications</span>
+                    <span className="text-right">Order Qty *</span>
+                    <span>Unit *</span>
+                    <span />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {poForm.items.map((ln, idx) => {
+                      if (ln.materialRequestItemId) return null;
+                      return (
+                        <div key={ln.localKey || `custom-${idx}`} className="proc-po-line-grid">
+                          <ComboInput
+                            required
+                            wideMenu
+                            filterOnType
+                            placeholder="Select saved item or type manually *"
+                            value={ln.materialName}
+                            onChange={(val) => updatePoItemAt(idx, { materialName: val })}
+                            onSelectOption={(opt) => applySavedCustomPoItem(idx, opt.data)}
+                            options={savedCustomPoItemOptions}
+                            ariaLabel="Toggle PO Material Name options"
                           />
-                        </td>
-                        <td style={{ fontWeight: 600 }}>{ln.materialName}</td>
-                        <td>
                           <input
                             className="input"
+                            placeholder="Specifications / Make"
                             value={ln.specifications}
-                            onChange={(e) =>
-                              setPoForm((prev) => ({
-                                ...prev,
-                                items: prev.items.map((it, i) => (i === idx ? { ...it, specifications: e.target.value } : it))
-                              }))
-                            }
+                            onChange={(e) => updatePoItemAt(idx, { specifications: e.target.value })}
                           />
-                        </td>
-                        <td className="text-right mono">{ln.approvedQty}</td>
-                        <td className="text-right mono" style={{ color: 'var(--accent)', fontWeight: 600 }}>{ln.remainingQty}</td>
-                        <td className="text-right" style={{ width: 115 }}>
                           <input
                             type="number"
                             min="0.01"
-                            max={ln.remainingQty}
                             step="any"
-                            disabled={!ln.selected}
+                            required
                             className="input mono text-right"
+                            placeholder="Qty"
                             value={ln.orderedQty}
-                            onChange={(e) =>
+                            onChange={(e) => updatePoItemAt(idx, { orderedQty: e.target.value })}
+                          />
+                          <ComboInput
+                            required
+                            value={ln.unit}
+                            onChange={(val) => updatePoItemAt(idx, { unit: val })}
+                            options={PROCUREMENT_UOMS}
+                            placeholder="Unit"
+                            ariaLabel="Toggle PO Unit options"
+                          />
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Remove added item"
+                            onClick={() =>
                               setPoForm((prev) => ({
                                 ...prev,
-                                items: prev.items.map((it, i) => (i === idx ? { ...it, orderedQty: e.target.value } : it))
+                                items: prev.items.filter((_, i) => i !== idx)
                               }))
                             }
-                          />
-                        </td>
-                        <td>{ln.unit}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                          >
+                            <Icon name="x" size={14} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="form-group">
@@ -1730,8 +1926,8 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
                 </div>
                 <div><strong>PO Number:</strong> <span className="mono">{previewPo.poNumber}</span></div>
                 <div><strong>PO Date:</strong> <span className="mono">{formatDate(previewPo.poDate)}</span></div>
-                <div><strong>Material Request #:</strong> <span className="mono">{previewPo.requestNumber}</span></div>
-                <div><strong>Project Name:</strong> {previewPo.projectName}</div>
+                <div><strong>Material Request #:</strong> <span className="mono">{previewPo.requestNumber || 'Standalone / Direct PO'}</span></div>
+                <div><strong>Project Name:</strong> {previewPo.projectName || 'Direct Material Procurement'}</div>
                 <div><strong>Project Location:</strong> {previewPo.projectLocation || '—'}</div>
                 <div><strong>Expected Delivery Date:</strong> <span className="mono">{previewPo.expectedDeliveryDate ? formatDate(previewPo.expectedDeliveryDate) : 'As Scheduled'}</span></div>
               </div>

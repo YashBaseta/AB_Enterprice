@@ -8,6 +8,7 @@ import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailMod
 import { COMPANY_INFO, formatDate, formatINR, formatINRDecimal } from '../utils/formatters';
 import { parseDispatchUploadFile } from '../utils/dispatchImport';
 import { buildChallanShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
+import { buildDispatchItemOptions } from '../utils/savedItemOptions';
 
 const EMPTY_DC_ITEM = {
   materialId: '',
@@ -185,6 +186,31 @@ export function DispatchPage() {
     setForm((prev) => ({
       ...prev,
       items: prev.items.map((it, i) => (i === idx ? { ...it, ...patch, _autoFromJob: false } : it))
+    }));
+  };
+
+  const savedDispatchItemOptions = useMemo(
+    () => buildDispatchItemOptions({ dispatches, materials }),
+    [dispatches, materials]
+  );
+
+  const applySavedDispatchItem = (idx, data) => {
+    if (!data) return;
+    setForm((prev) => ({
+      ...prev,
+      items: prev.items.map((it, i) =>
+        i === idx
+          ? {
+              ...it,
+              materialId: data.materialId ?? it.materialId,
+              itemName: data.itemName || it.itemName,
+              size: data.size ?? it.size,
+              unit: data.unit ?? it.unit,
+              rate: Number(data.rate ?? it.rate ?? 0),
+              _autoFromJob: false
+            }
+          : it
+      )
     }));
   };
 
@@ -609,6 +635,12 @@ export function DispatchPage() {
                 </div>
               </div>
 
+              {savedDispatchItemOptions.length > 0 && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  Tip: Select any previously dispatched item or catalog material from the Item / Description dropdown, or enter a new item manually.
+                </div>
+              )}
+
               <div className="dc-line-grid line-grid-header" style={{ marginBottom: 4 }}>
                 <span>Material Master</span>
                 <span>Item / Description *</span>
@@ -644,12 +676,16 @@ export function DispatchPage() {
                         </option>
                       ))}
                     </select>
-                    <input
-                      className="input"
+                    <ComboInput
                       required
+                      wideMenu
+                      filterOnType
                       placeholder="Item / material name *"
                       value={it.itemName}
-                      onChange={(e) => updateItemRow(idx, { itemName: e.target.value })}
+                      onChange={(val) => updateItemRow(idx, { itemName: val })}
+                      onSelectOption={(opt) => applySavedDispatchItem(idx, opt.data)}
+                      options={savedDispatchItemOptions}
+                      ariaLabel="Toggle Dispatch Item options"
                     />
                     <input
                       className="input"

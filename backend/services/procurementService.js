@@ -189,12 +189,12 @@ const mapVendor = (r) => ({
 const mapPo = (r) => ({
   id: r.id,
   poNumber: r.po_number,
-  materialRequestId: r.material_request_id,
-  requestNumber: r.request_number,
-  projectId: r.project_id,
-  projectName: r.project_name,
-  projectLocation: r.project_location,
-  technicianName: r.technician_name,
+  materialRequestId: r.material_request_id || '',
+  requestNumber: r.request_number || '',
+  projectId: r.project_id || '',
+  projectName: r.project_name || '',
+  projectLocation: r.project_location || '',
+  technicianName: r.technician_name || '',
   vendorId: r.vendor_id || '',
   vendorName: r.vendor_name,
   vendorCompany: r.vendor_company,
@@ -221,7 +221,7 @@ const mapPo = (r) => ({
 const mapPoItem = (r) => ({
   id: r.id,
   purchaseOrderId: r.purchase_order_id,
-  materialRequestItemId: r.material_request_item_id,
+  materialRequestItemId: r.material_request_item_id || '',
   materialName: r.material_name,
   materialCategory: r.material_category,
   description: r.description,
@@ -302,6 +302,7 @@ function hydrateMaterialRequests(mrRows, mrItemRows, poRows, poItemRows, receipt
   const poStatusById = new Map();
   poRows.forEach((po) => poStatusById.set(po.id, po.status));
   poItemRows.forEach((pi) => {
+    if (!pi.material_request_item_id) return;
     const status = poStatusById.get(pi.purchase_order_id);
     if (status === 'Cancelled') return;
     const prev = orderedByMrItem.get(pi.material_request_item_id) || 0;
@@ -311,6 +312,7 @@ function hydrateMaterialRequests(mrRows, mrItemRows, poRows, poItemRows, receipt
   const posByMr = new Map();
   poRows.forEach((po) => {
     const mappedPo = mapPo(po);
+    if (!mappedPo.materialRequestId) return;
     if (!posByMr.has(mappedPo.materialRequestId)) posByMr.set(mappedPo.materialRequestId, []);
     posByMr.get(mappedPo.materialRequestId).push(mappedPo);
   });
@@ -399,6 +401,7 @@ async function addPoHistory(client, poId, fromStatus, toStatus, action, remarks,
 }
 
 async function recalculateMrProcurementStatus(client, mrId, actor, reasonRemarks = '') {
+  if (!mrId) return;
   const mrRes = await client.query('SELECT * FROM material_requests WHERE id = $1 FOR UPDATE', [mrId]);
   const mr = mrRes.rows[0];
   if (!mr) return;
@@ -428,6 +431,7 @@ async function recalculateMrProcurementStatus(client, mrId, actor, reasonRemarks
     );
     const orderedByItem = new Map();
     poiRes.rows.forEach((pi) => {
+      if (!pi.material_request_item_id) return;
       orderedByItem.set(pi.material_request_item_id, (orderedByItem.get(pi.material_request_item_id) || 0) + Number(pi.ordered_qty || 0));
     });
     const allApprovedOrdered =
@@ -504,7 +508,9 @@ async function fetchProcurementBootstrap(client, auth) {
 
   const allowedMrIds = new Set(filteredMrRows.map((r) => r.id));
   const filteredMrItems = mrItemRes.rows.filter((it) => allowedMrIds.has(it.material_request_id));
-  const filteredPoRows = isAdmin ? poRes.rows : poRes.rows.filter((po) => allowedMrIds.has(po.material_request_id));
+  const filteredPoRows = isAdmin
+    ? poRes.rows
+    : poRes.rows.filter((po) => po.material_request_id && allowedMrIds.has(po.material_request_id));
   const allowedPoIds = new Set(filteredPoRows.map((p) => p.id));
   const filteredPoItems = poItemRes.rows.filter((pi) => allowedPoIds.has(pi.purchase_order_id));
   const filteredReceipts = rcRes.rows.filter((rc) => allowedPoIds.has(rc.purchase_order_id));

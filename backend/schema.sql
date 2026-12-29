@@ -579,3 +579,55 @@ CREATE INDEX IF NOT EXISTS idx_mrn_po_id ON material_receipts(purchase_order_id)
 CREATE INDEX IF NOT EXISTS idx_notif_target_read ON notifications(target_role, is_read);
 
 ALTER TABLE procurement_purchase_orders ALTER COLUMN vendor_id DROP NOT NULL;
+ALTER TABLE procurement_purchase_orders ALTER COLUMN material_request_id DROP NOT NULL;
+ALTER TABLE procurement_purchase_orders ALTER COLUMN request_number SET DEFAULT '';
+ALTER TABLE procurement_purchase_orders ALTER COLUMN project_name SET DEFAULT '';
+ALTER TABLE procurement_po_items ALTER COLUMN material_request_item_id DROP NOT NULL;
+
+CREATE TABLE IF NOT EXISTS eway_bills (
+  id TEXT PRIMARY KEY,
+  ewb_number TEXT UNIQUE NOT NULL,
+  portal_ewb_no TEXT DEFAULT '',
+  date TEXT NOT NULL,
+  valid_upto TEXT DEFAULT '',
+  supply_type TEXT DEFAULT 'Outward',
+  sub_type TEXT DEFAULT 'Supply',
+  doc_type TEXT DEFAULT 'Tax Invoice',
+  doc_number TEXT DEFAULT '',
+  doc_date TEXT DEFAULT '',
+  invoice_id TEXT DEFAULT '',
+  dispatch_id TEXT DEFAULT '',
+  customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  from_name TEXT DEFAULT '',
+  from_gstin TEXT DEFAULT '',
+  from_address TEXT DEFAULT '',
+  from_state TEXT DEFAULT 'Gujarat',
+  from_pincode TEXT DEFAULT '',
+  to_name TEXT NOT NULL DEFAULT '',
+  to_gstin TEXT DEFAULT '',
+  to_address TEXT DEFAULT '',
+  to_state TEXT DEFAULT 'Gujarat',
+  to_pincode TEXT DEFAULT '',
+  gst_rate NUMERIC(6, 2) NOT NULL DEFAULT 18,
+  transport_mode TEXT DEFAULT 'Road',
+  vehicle_type TEXT DEFAULT 'Regular',
+  vehicle_number TEXT DEFAULT '',
+  transporter_name TEXT DEFAULT '',
+  transporter_id TEXT DEFAULT '',
+  transporter_doc_no TEXT DEFAULT '',
+  transporter_doc_date TEXT DEFAULT '',
+  distance_km NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'Active',
+  notes TEXT DEFAULT '',
+  items JSONB NOT NULL DEFAULT '[]'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_eway_bills_date ON eway_bills(date);
+CREATE INDEX IF NOT EXISTS idx_eway_bills_customer_id ON eway_bills(customer_id);
+
+ALTER TABLE eway_bills ADD COLUMN IF NOT EXISTS entered_at TEXT DEFAULT '';
+ALTER TABLE eway_bills ADD COLUMN IF NOT EXISTS entered_by TEXT DEFAULT '';
+ALTER TABLE eway_bills ADD COLUMN IF NOT EXISTS valid_from TEXT DEFAULT '';
+ALTER TABLE eway_bills ADD COLUMN IF NOT EXISTS portal TEXT DEFAULT '1';
+ALTER TABLE eway_bills ADD COLUMN IF NOT EXISTS transaction_type TEXT DEFAULT 'Bill To - Ship To';
+ALTER TABLE eway_bills ADD COLUMN IF NOT EXISTS hsn_override TEXT DEFAULT '';

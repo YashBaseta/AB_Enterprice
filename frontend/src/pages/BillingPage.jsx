@@ -3,7 +3,10 @@ import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { BrandLogo } from '../components/BrandLogo';
+import { ComboInput } from '../components/ComboInput';
+import { EwayBillTab } from '../components/EwayBillTab';
 import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
+import { buildBillingItemOptions } from '../utils/savedItemOptions';
 import {
   COMPANY_INFO,
   computeGstSplit,
@@ -18,9 +21,10 @@ import {
 import { buildInvoiceShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
 
 export function BillingPage({ launchTab, onClearLaunchTab }) {
-  const { computed, customers, jobs, quotations, payments, addCustomer, addInvoice, updateInvoice, recordPayment, addToast } = useErp();
+  const { computed, customers, jobs, quotations, payments, ewayBills, addCustomer, addInvoice, updateInvoice, recordPayment, addToast } = useErp();
 
   const [tab, setTab] = useState(launchTab || 'proforma');
+  const [ewbOpenSignal, setEwbOpenSignal] = useState(null);
   const [showInvModal, setShowInvModal] = useState(false);
 
   useEffect(() => {
@@ -103,6 +107,29 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
     setInvForm((prev) => ({
       ...prev,
       items: prev.items.map((it, i) => (i === idx ? { ...it, [key]: val } : it))
+    }));
+  };
+
+  const savedBillingItemOptions = useMemo(
+    () => buildBillingItemOptions({ invoices: computed.invoiceDetails, quotations }),
+    [computed.invoiceDetails, quotations]
+  );
+
+  const applySavedBillingItem = (idx, data) => {
+    if (!data) return;
+    setInvForm((prev) => ({
+      ...prev,
+      items: prev.items.map((it, i) =>
+        i === idx
+          ? {
+              ...it,
+              description: data.description || it.description,
+              hsn: data.hsn ?? it.hsn,
+              unit: data.unit ?? it.unit,
+              rate: Number(data.rate ?? it.rate ?? 0)
+            }
+          : it
+      )
     }));
   };
 
@@ -197,6 +224,16 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
           </button>
           <button
             type="button"
+            className="btn btn-outline-accent"
+            onClick={() => {
+              setTab('eway');
+              setEwbOpenSignal({ ts: Date.now(), sourceKey: '' });
+            }}
+          >
+            <Icon name="plus" size={16} /> New E-Way Bill
+          </button>
+          <button
+            type="button"
             className="btn btn-primary"
             onClick={() => openCreateInvModal('Tax Invoice')}
           >
@@ -217,6 +254,9 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
         </button>
         <button type="button" className={`tab-btn ${tab === 'outstanding' ? 'active' : ''}`} onClick={() => setTab('outstanding')}>
           Customer Outstanding
+        </button>
+        <button type="button" className={`tab-btn ${tab === 'eway' ? 'active' : ''}`} onClick={() => setTab('eway')}>
+          E-Way Bills ({(ewayBills || []).length})
         </button>
       </div>
 
@@ -277,6 +317,14 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
                       notes: inv.notes,
                       actions: [
                         { label: 'Edit Invoice', variant: 'secondary', onClick: () => openEditInvModal(inv) },
+                        {
+                          label: 'Create E-Way Bill',
+                          variant: 'secondary',
+                          onClick: () => {
+                            setTab('eway');
+                            setEwbOpenSignal({ ts: Date.now(), sourceKey: `INV:${inv.id}` });
+                          }
+                        },
                         { label: 'Open Invoice PDF', variant: 'primary', onClick: () => setPreviewInv(inv) }
                       ]
                     });
@@ -454,14 +502,10 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
                   </td>
                 </tr>
               ))}
-              {visibleInvoices.length === 0 && (
+              {customerOutstanding.length === 0 && (
                 <tr>
-                  <td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
-                    {tab === 'proforma'
-                      ? 'No proforma invoices generated yet.'
-                      : tab === 'tax'
-                      ? 'No tax invoices generated yet.'
-                      : 'No invoices or proforma bills generated yet.'}
+                  <td colSpan={5} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    No customer receivables recorded yet.
                   </td>
                 </tr>
               )}
@@ -469,6 +513,8 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
           </table>
         </div>
       )}
+
+      {tab === 'eway' && <EwayBillTab openSignal={ewbOpenSignal} />}
 
       {/* Generate / Edit Proforma / Tax Invoice Modal */}
       {showInvModal && (
@@ -670,6 +716,11 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
                   + Add Item
                 </button>
               </div>
+              {savedBillingItemOptions.length > 0 && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  Tip: Select any previously billed or quoted item from the Description dropdown to auto-fill HSN, unit, and rate, or type a new item manually.
+                </div>
+              )}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div className="inv-line-grid line-grid-header">
                   <span>Description *</span>
@@ -684,12 +735,16 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
                     key={idx}
                     className="inv-line-grid"
                   >
-                    <input
-                      className="input"
+                    <ComboInput
                       required
+                      wideMenu
+                      filterOnType
                       placeholder="Description of Goods / HVAC Service"
                       value={it.description}
-                      onChange={(e) => updateItem(idx, 'description', e.target.value)}
+                      onChange={(val) => updateItem(idx, 'description', val)}
+                      onSelectOption={(opt) => applySavedBillingItem(idx, opt.data)}
+                      options={savedBillingItemOptions}
+                      ariaLabel="Toggle Invoice Item options"
                     />
                     <input
                       className="input mono"

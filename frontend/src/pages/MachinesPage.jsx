@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useErp } from '../context/ErpContext';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
@@ -16,6 +16,7 @@ import { ComboInput } from '../components/ComboInput';
 import { BrandLogo } from '../components/BrandLogo';
 import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
 import { buildServiceInvoiceShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
+import { buildServiceInvoiceItemOptions } from '../utils/savedItemOptions';
 
 const SERVICE_INV_DEFAULTS = {
   subject: 'Comprehensive Inspection Service Contract for your Air conditioner as per Annexure.',
@@ -257,6 +258,28 @@ export function MachinesPage() {
     setSrvInvForm((prev) => ({
       ...prev,
       items: prev.items.map((it, i) => (i === idx ? { ...it, ...patch } : it))
+    }));
+  };
+
+  const savedServiceItemOptions = useMemo(
+    () => buildServiceInvoiceItemOptions({ serviceInvoices, amcContracts }),
+    [serviceInvoices, amcContracts]
+  );
+
+  const applySavedServiceItem = (idx, data) => {
+    if (!data) return;
+    setSrvInvForm((prev) => ({
+      ...prev,
+      items: prev.items.map((it, i) =>
+        i === idx
+          ? {
+              ...it,
+              mcDetail: data.mcDetail || it.mcDetail,
+              serialMake: data.serialMake ?? it.serialMake,
+              rate: Number(data.rate ?? it.rate ?? 0)
+            }
+          : it
+      )
     }));
   };
 
@@ -1019,6 +1042,11 @@ export function MachinesPage() {
                   + Add Item
                 </button>
               </div>
+              {savedServiceItemOptions.length > 0 && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  Tip: Select any previously added machine / service item from M/C Detail to auto-fill Make &amp; Rate, or type manually.
+                </div>
+              )}
               <div className="srv-inv-line-grid line-grid-header" style={{ marginBottom: 4 }}>
                 <span>M/C Detail *</span>
                 <span>S.NO / Make</span>
@@ -1032,12 +1060,16 @@ export function MachinesPage() {
                   const amt = Number(it.qty || 0) * Number(it.rate || 0);
                   return (
                     <div key={idx} className="srv-inv-line-grid">
-                      <input
-                        className="input"
+                      <ComboInput
                         required
+                        wideMenu
+                        filterOnType
                         placeholder="e.g. 1.0TR 4 WAY CASSETTE *"
                         value={it.mcDetail}
-                        onChange={(e) => updateSrvInvItem(idx, { mcDetail: e.target.value })}
+                        onChange={(val) => updateSrvInvItem(idx, { mcDetail: val })}
+                        onSelectOption={(opt) => applySavedServiceItem(idx, opt.data)}
+                        options={savedServiceItemOptions}
+                        ariaLabel="Toggle Service Item options"
                       />
                       <input
                         className="input"

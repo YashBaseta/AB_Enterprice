@@ -251,6 +251,21 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     expect(mobOv.docW).toBeLessThanOrEqual(mobOv.winW);
     expect(mobOv.mW).toBeLessThanOrEqual(mobOv.cW);
 
+    await page.click('.modal-header button[aria-label="Close"]');
+    await page.setViewportSize({ width: 1366, height: 768 });
+
+    // 6. Reopen Create Challan and verify previously dispatched items appear in Description dropdown
+    await page.click('button:has-text("Create Site Delivery Challan")');
+    await expect(page.locator('#dc-form')).toBeVisible();
+    const dcReuseRow = page.locator('#dc-form .dc-line-grid:not(.line-grid-header)').first();
+    await dcReuseRow.locator('button[aria-label="Toggle Dispatch Item options"]').click();
+    await expect(dcReuseRow.locator('.status-dropdown-menu')).toContainText('VRV Outdoor Unit');
+    await dcReuseRow.locator('.status-dropdown-menu button:has-text("VRV Outdoor Unit")').first().click();
+    await expect(dcReuseRow.locator('input[placeholder*="Item / material"]')).toHaveValue('VRV Outdoor Unit');
+    await expect(dcReuseRow.locator('input[placeholder="Size / Spec"]')).toHaveValue('16 HP');
+    await expect(dcReuseRow.locator('input[placeholder="Rate ₹"]')).toHaveValue('240000');
+    await page.click('.modal-header button[aria-label="Close"]');
+
     expect(pageErrors).toEqual([]);
   });
 
@@ -340,9 +355,30 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
 
     await page.click('.modal-header button[aria-label="Close"]');
     await page.setViewportSize({ width: 1366, height: 768 });
+
+    // Verify previously billed items appear in Supplier Invoice Description dropdown
+    await page.click('button:has-text("New Supplier Invoice")');
+    await expect(page.locator('#sup-inv-form')).toBeVisible();
+    const supInvReuse = page.locator('#sup-inv-form .sup-inv-line-grid:not(.line-grid-header)').first();
+    await supInvReuse.locator('button[aria-label="Toggle Supplier Invoice Item options"]').click();
+    await expect(supInvReuse.locator('.status-dropdown-menu')).toContainText('Scroll Compressor 5TR');
+    await supInvReuse.locator('.status-dropdown-menu button:has-text("Scroll Compressor 5TR")').first().click();
+    await expect(supInvReuse.locator('input[placeholder*="description"]')).toHaveValue('Scroll Compressor 5TR');
+    await expect(supInvReuse.locator('input[placeholder="Rate ₹"]')).toHaveValue('25000');
+    await page.click('.modal-header button[aria-label="Close"]');
+
     await page.locator(`tr:has-text("${uniqueSup}") button:has-text("Delete")`).click();
     await page.click('button:has-text("Delete Invoice")');
     await expect(page.locator(`tr:has-text("${uniqueSup}")`)).toHaveCount(0);
+
+    // Verify Purchase Orders modal also exposes saved PO / Material items dropdown
+    await page.click('button.tab-btn:has-text("Purchase Orders")');
+    await page.click('button:has-text("Create Purchase Order")');
+    await expect(page.locator('#po-form')).toBeVisible();
+    const poReuse = page.locator('#po-form .po-line-grid:not(.line-grid-header)').first();
+    await poReuse.locator('button[aria-label="Toggle PO Material options"]').click();
+    await expect(poReuse.locator('.status-dropdown-menu button').first()).toBeVisible();
+    await page.click('.modal-header button[aria-label="Close"]');
 
     expect(pageErrors).toEqual([]);
   });
@@ -419,6 +455,19 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
 
     await page.click('.modal-header button[aria-label="Close"]');
     await page.setViewportSize({ width: 1366, height: 768 });
+
+    // Verify Service Invoice M/C Detail dropdown reuses previously entered items & auto-fills Make/Rate
+    await page.click('button:has-text("New Service Invoice")');
+    await expect(page.locator('#srv-inv-form')).toBeVisible();
+    const srvReuse = page.locator('#srv-inv-form .srv-inv-line-grid:not(.line-grid-header)').first();
+    await srvReuse.locator('button[aria-label="Toggle Service Item options"]').click();
+    await expect(srvReuse.locator('.status-dropdown-menu')).toContainText('1.0TR 4 WAY CASSETTE');
+    await srvReuse.locator('.status-dropdown-menu button:has-text("1.0TR 4 WAY CASSETTE")').first().click();
+    await expect(srvReuse.locator('input[placeholder*="CASSETTE"]')).toHaveValue('1.0TR 4 WAY CASSETTE');
+    await expect(srvReuse.locator('input[placeholder*="MIDEA"]')).toHaveValue('MIDEA');
+    await expect(srvReuse.locator('input[placeholder="Rate ₹"]')).toHaveValue('4400');
+    await page.click('.modal-header button[aria-label="Close"]');
+
     await page.locator(`tr:has-text("${uniqueClient}") button:has-text("Delete")`).click();
     await page.click('button:has-text("Delete Invoice")');
     await expect(page.locator(`tr:has-text("${uniqueClient}")`)).toHaveCount(0);
@@ -474,6 +523,18 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
 
     await page.click('button[form="qtn-form"]');
     await expect(page.locator(`tr:has-text("${quoteTitle}")`)).toBeVisible();
+
+    // Verify saved Quotation items appear in new Quotation Description dropdown & auto-fill specs/rates
+    await page.click('button:has-text("Manual Quotation")');
+    await expect(page.locator('#qtn-form')).toBeVisible();
+    const qReuseRow = page.locator('#qtn-form .boq-line-grid:not(.line-grid-header)').first();
+    await qReuseRow.locator('button[aria-label="Toggle BOQ item options"]').click();
+    await expect(qReuseRow.locator('.status-dropdown-menu')).toContainText('VRV Outdoor Unit');
+    await qReuseRow.locator('.status-dropdown-menu button:has-text("VRV Outdoor Unit")').first().click();
+    await expect(qReuseRow.locator('input[placeholder*="SITC of"]')).toHaveValue('VRV Outdoor Unit');
+    await expect(qReuseRow.locator('input[placeholder="Size"]')).toHaveValue('10 HP');
+    await expect(qReuseRow.locator('input[placeholder="Supply ₹"]')).toHaveValue('100000');
+    await page.click('.modal-header button[aria-label="Close"]');
 
     // Approve -> Convert -> Project (Create Quotation saves directly as 'Sent')
     await page.locator(`tr:has-text("${quoteTitle}") button:has-text("Approve")`).click();
@@ -548,6 +609,84 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await proformaRows.first().locator('button:has-text("Edit")').click();
     await expect(page.locator('#inv-form .inv-line-grid:not(.line-grid-header)')).toHaveCount(2);
     await page.click('.modal-header button[aria-label="Close"]');
+
+    // 4. Verify Proforma / Tax Invoice Description dropdown reuses previously billed & quoted items
+    await page.click('button:has-text("Generate Tax Invoice")');
+    await expect(page.locator('#inv-form')).toBeVisible();
+    const invReuse = page.locator('#inv-form .inv-line-grid:not(.line-grid-header)').first();
+    await invReuse.locator('button[aria-label="Toggle Invoice Item options"]').click();
+    await expect(invReuse.locator('.status-dropdown-menu')).toContainText('VRV Outdoor Unit');
+    await invReuse.locator('.status-dropdown-menu button:has-text("VRV Outdoor Unit")').first().click();
+    await expect(invReuse.locator('input[placeholder*="Description of Goods"]')).toHaveValue(/VRV Outdoor Unit/);
+    await expect(invReuse.locator('input[placeholder="Rate ₹"]')).toHaveValue('105500');
+    await page.click('.modal-header button[aria-label="Close"]');
+
+    // 5. E-Way Bills Tab (5th tab in Billing): create linked from Tax Invoice, reuse item dropdown, PDF, status toggle, mobile check & delete
+    await page.click('button.tab-btn:has-text("E-Way Bills")');
+    await expect(page.locator('button.tab-btn.active')).toContainText('E-Way Bills');
+    await page.click('button:has-text("Create E-Way Bill")');
+    await expect(page.locator('#ewb-form')).toBeVisible();
+
+    const ewbSourceSelect = page.locator('#ewb-form .form-group:has-text("Auto-Fill from Existing") select');
+    const taxSourceVal = await ewbSourceSelect.locator(`option:has-text("${clientName}")`).first().getAttribute('value');
+    expect(taxSourceVal).toBeTruthy();
+    await ewbSourceSelect.selectOption(taxSourceVal);
+    await expect(page.locator('#ewb-form .inv-line-grid:not(.line-grid-header)')).toHaveCount(2);
+
+    await page.locator('#ewb-form input[placeholder="e.g. 6722 4606 0520"]').fill(`6722 4606 ${suffix}`);
+    await page.locator('#ewb-form input[placeholder="e.g. 24AABCJ1295N1ZC"]').fill('24AABCJ1295N1ZC');
+    await page.locator('#ewb-form input[placeholder="e.g. JAMNAGAR TRANSPORTCOMPANY"]').fill('JAMNAGAR TRANSPORTCOMPANY');
+    await page.locator('#ewb-form .form-group:has-text("Distance (Kms)") input').fill('349');
+    await page.locator('#ewb-form button:has-text("+ Add Item")').click();
+    const ewbRow3 = page.locator('#ewb-form .inv-line-grid:not(.line-grid-header)').nth(2);
+    await ewbRow3.locator('button[aria-label="Toggle E-Way Bill Item options"]').click();
+    await expect(ewbRow3.locator('.status-dropdown-menu')).toContainText('VRV Outdoor Unit');
+    await ewbRow3.locator('input[placeholder*="Goods / HVAC Equipment"]').fill('Vibration Isolator Pad');
+    await ewbRow3.locator('input[placeholder="HSN"]').fill('73181500');
+    await ewbRow3.locator('input[placeholder="Qty"]').fill('4');
+    await ewbRow3.locator('input[placeholder="Rate ₹"]').fill('750');
+    await page.click('button[form="ewb-form"]');
+
+    // Verify Part - A Slip PDF modal opens automatically matching the exact GST Part-A Slip layout & title
+    await expect(page.locator('.print-doc')).toContainText('Part - A Slip');
+    await expect(page.locator('.print-doc')).toContainText(`6722 4606 ${suffix}`);
+    await expect(page.locator('.print-doc')).toContainText('Entered By');
+    await expect(page.locator('.print-doc')).toContainText('Not Valid for Movement as Part B is not entered [349Kms]');
+    await expect(page.locator('.print-doc')).toContainText('Bill To - Ship To');
+    await expect(page.locator('.print-doc')).toContainText('Outward - Supply');
+    await expect(page.locator('.print-doc')).toContainText('24AABCJ1295N1ZC & JAMNAGAR TRANSPORTCOMPANY');
+    await expect(page).toHaveTitle(`6722 4606 ${suffix}`);
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('.print-doc')).toBeVisible();
+    await page.emulateMedia({ media: 'screen' });
+    await page.click('.modal-header button[aria-label="Close"]');
+
+    await expect(page.locator(`tr:has-text("6722 4606 ${suffix}")`)).toBeVisible();
+    await page.locator(`tr:has-text("6722 4606 ${suffix}") select`).selectOption('Delivered');
+    await expect(page.locator(`tr:has-text("6722 4606 ${suffix}") select`)).toHaveValue('Delivered');
+
+    // Row click opens E-Way Bill Part-A Slip detail modal
+    await page.locator(`tr:has-text("6722 4606 ${suffix}") td`).first().click();
+    await expect(page.locator('.row-detail-root')).toBeVisible();
+    await expect(page.locator('.row-detail-root')).toContainText('Vibration Isolator Pad');
+    await page.click('.modal-footer button:has-text("Close")');
+
+    // Mobile 375px modal overflow check on Edit EWB
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.locator(`tr:has-text("6722 4606 ${suffix}") button:has-text("Edit")`).click();
+    await page.waitForSelector('#ewb-form');
+    const ewbMobOv = await page.evaluate(() => {
+      const m = document.querySelector('.modal-body');
+      return { docW: document.documentElement.scrollWidth, winW: window.innerWidth, mW: m.scrollWidth, cW: m.clientWidth };
+    });
+    expect(ewbMobOv.docW).toBeLessThanOrEqual(ewbMobOv.winW);
+    expect(ewbMobOv.mW).toBeLessThanOrEqual(ewbMobOv.cW);
+    await page.click('.modal-header button[aria-label="Close"]');
+    await page.setViewportSize({ width: 1366, height: 768 });
+
+    await page.locator(`tr:has-text("6722 4606 ${suffix}") button:has-text("Delete")`).click();
+    await page.click('button:has-text("Delete E-Way Bill")');
+    await expect(page.locator(`tr:has-text("6722 4606 ${suffix}")`)).toHaveCount(0);
 
     expect(pageErrors).toEqual([]);
   });
@@ -634,6 +773,19 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await page.click('button[form="mr-create-form"]');
     await expect(page.locator(`tr:has-text("${projTitle}")`)).toContainText('Pending Admin Review');
 
+    // Verify previous Material Request items appear in Material Name dropdown & auto-fill specs/unit (without pricing)
+    await page.click('button:has-text("New Material Request")');
+    await expect(page.locator('#mr-create-form')).toBeVisible();
+    const mrReuseCard = page.locator('#mr-create-form .mr-line-card').first();
+    await mrReuseCard.locator('button[aria-label="Material Name row 1"]').click();
+    await expect(mrReuseCard.locator('.status-dropdown-menu')).toContainText(`Copper Pipe ${suffix}`);
+    expect(await mrReuseCard.locator('.status-dropdown-menu').innerText()).not.toMatch(/₹|Price|Rate/i);
+    await mrReuseCard.locator(`.status-dropdown-menu button:has-text("Copper Pipe ${suffix}")`).first().click();
+    await expect(mrReuseCard.locator('input[placeholder*="Copper Pipe"]')).toHaveValue(`Copper Pipe ${suffix}`);
+    await expect(mrReuseCard.locator('.form-group:has-text("Specifications") input')).toHaveValue('22G Hard Drawn');
+    await expect(mrReuseCard.locator('.form-group:has-text("Unit of Measurement") input')).toHaveValue('Meters');
+    await page.click('.modal-header button[aria-label="Close"]');
+
     // Verify Technician cannot see Admin Material Management & PO menu
     await expect(page.locator('button.nav-item:has-text("Material Requests & PO")')).toHaveCount(0);
 
@@ -714,14 +866,26 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await page.click('button.tab-btn:has-text("Purchase Orders")');
     await expect(page.locator(`tr:has-text("Apex HVAC Vendor ${suffix}")`)).toContainText('Fully Received');
 
-    // Generate 2nd split PO typing a brand-new Vendor Name manually (without pre-creating Vendor)
+    // Generate 2nd split PO typing a brand-new Vendor Name manually + adding an extra custom item via + Add Item (Non-Priced)
     await page.click('button.tab-btn:has-text("Material Requests")');
     await page.locator(`tr:has-text("${projTitle}") button:has-text("Generate PO")`).click();
     await expect(page.locator('#proc-po-form')).toBeVisible();
     await page.locator('#proc-po-form input[placeholder*="vendor name manually"]').fill(`Manual Vendor ${suffix}`);
     await page.locator(`#proc-po-form tbody tr:has-text("Copper Pipe ${suffix}") input[type="checkbox"]`).uncheck();
+    await page.click('#proc-po-form button:has-text("+ Add Item")');
+    const procCustomRow = page.locator('#proc-po-form .proc-po-line-grid:not(.line-grid-header)').first();
+    await procCustomRow.locator('button[aria-label="Toggle PO Material Name options"]').click();
+    await expect(procCustomRow.locator('.status-dropdown-menu')).toContainText(`Copper Pipe ${suffix}`);
+    await procCustomRow.locator('input[placeholder*="Select saved item"]').fill(`Flare Nut Extra ${suffix}`);
+    await procCustomRow.locator('input[placeholder="Specifications / Make"]').fill('1/2 inch Brass');
+    await procCustomRow.locator('input[placeholder="Qty"]').fill('12');
     await page.click('button[form="proc-po-form"]');
     await expect(page.locator(`tr:has-text("Manual Vendor ${suffix}")`)).toContainText('Draft');
+
+    await page.locator(`tr:has-text("Manual Vendor ${suffix}") button:has-text("PO PDF")`).click();
+    await expect(page.locator('.print-doc')).toContainText(`Flare Nut Extra ${suffix}`);
+    expect(await page.locator('.print-doc').innerText()).not.toMatch(/Unit Price|Subtotal|Grand Total|₹/i);
+    await page.click('.modal-header button[aria-label="Close"]');
 
     expect(pageErrors).toEqual([]);
   });

@@ -202,6 +202,7 @@ export function ErpProvider({ children }) {
   const [purchaseOrders, setPurchaseOrders] = useState(savedLocal?.purchaseOrders || INITIAL_PURCHASE_ORDERS);
   const [supplierInvoices, setSupplierInvoices] = useState(savedLocal?.supplierInvoices || []);
   const [dispatches, setDispatches] = useState(savedLocal?.dispatches || INITIAL_DISPATCHES);
+  const [ewayBills, setEwayBills] = useState(savedLocal?.ewayBills || []);
   const [materialRequests, setMaterialRequests] = useState(savedLocal?.materialRequests || INITIAL_MATERIAL_REQUESTS);
   const [vendors, setVendors] = useState(savedLocal?.vendors || INITIAL_VENDORS);
   const [procurementOrders, setProcurementOrders] = useState(
@@ -251,6 +252,7 @@ export function ErpProvider({ children }) {
     setPurchaseOrders(data.purchaseOrders || []);
     setSupplierInvoices(data.supplierInvoices || []);
     setDispatches(data.dispatches || []);
+    setEwayBills(data.ewayBills || []);
     setMaterialRequests(data.materialRequests || []);
     setVendors(data.vendors || []);
     setProcurementOrders(data.procurementOrders || []);
@@ -380,6 +382,7 @@ export function ErpProvider({ children }) {
           purchaseOrders,
           supplierInvoices,
           dispatches,
+          ewayBills,
           materialRequests,
           vendors,
           procurementOrders,
@@ -414,6 +417,7 @@ export function ErpProvider({ children }) {
     purchaseOrders,
     supplierInvoices,
     dispatches,
+    ewayBills,
     materialRequests,
     vendors,
     procurementOrders,
@@ -2421,6 +2425,110 @@ export function ErpProvider({ children }) {
     return true;
   };
 
+  // E-Way Bills
+  const addEwayBill = async (payload) => {
+    const cleanItems = Array.isArray(payload.items) ? payload.items : [];
+    if (cleanItems.length === 0) {
+      addToast('Add at least one consignment item.', 'warning');
+      return null;
+    }
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/eway-bills', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setEwayBills((prev) => upsertById(prev, item, true));
+        logAudit('Billing', 'E-Way Bill Created', `Created ${item.ewbNumber}`);
+        addToast(`E-Way Bill ${item.ewbNumber} created`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to create E-Way Bill');
+        return null;
+      }
+    }
+
+    const ewbNumber = nextCode('EWB-2026-', ewayBills, 'ewbNumber');
+    const item = {
+      id: ewbNumber,
+      ewbNumber,
+      date: payload.date || todayISO(),
+      ...payload,
+      items: cleanItems
+    };
+    setEwayBills((prev) => [item, ...prev]);
+    logAudit('Billing', 'E-Way Bill Created', `Created ${ewbNumber}`);
+    addToast(`E-Way Bill ${ewbNumber} created`, 'success');
+    return item;
+  };
+
+  const updateEwayBill = async (id, payload) => {
+    const existing = ewayBills.find((x) => x.id === id);
+    if (!existing) return null;
+    if (backendConnected) {
+      try {
+        const { item } = await api.put(`/eway-bills/${id}`, { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setEwayBills((prev) => prev.map((x) => (x.id === id ? item : x)));
+        logAudit('Billing', 'E-Way Bill Updated', `Updated ${item.ewbNumber}`);
+        addToast(`E-Way Bill ${item.ewbNumber} updated`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to update E-Way Bill');
+        return null;
+      }
+    }
+
+    const updated = { ...existing, ...payload };
+    setEwayBills((prev) => prev.map((x) => (x.id === id ? updated : x)));
+    logAudit('Billing', 'E-Way Bill Updated', `Updated ${existing.ewbNumber}`);
+    addToast(`E-Way Bill ${existing.ewbNumber} updated`, 'success');
+    return updated;
+  };
+
+  const updateEwayBillStatus = async (id, status) => {
+    const existing = ewayBills.find((x) => x.id === id);
+    if (!existing) return null;
+    if (backendConnected) {
+      try {
+        const { item } = await api.patch(`/eway-bills/${id}/status`, { status, actor: actorPayload });
+        if (!item) return null;
+        setEwayBills((prev) => prev.map((x) => (x.id === id ? item : x)));
+        logAudit('Billing', 'E-Way Bill Status', `${item.ewbNumber} marked ${status}`);
+        addToast(`${item.ewbNumber} marked ${status}`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to update E-Way Bill status');
+        return null;
+      }
+    }
+
+    const updated = { ...existing, status };
+    setEwayBills((prev) => prev.map((x) => (x.id === id ? updated : x)));
+    addToast(`${existing.ewbNumber} marked ${status}`, 'success');
+    return updated;
+  };
+
+  const deleteEwayBill = async (id) => {
+    const target = ewayBills.find((x) => x.id === id);
+    if (!target) return false;
+    if (backendConnected) {
+      try {
+        await api.delete(`/eway-bills/${id}`, { actor: actorPayload });
+        setEwayBills((prev) => prev.filter((x) => x.id !== id));
+        logAudit('Billing', 'E-Way Bill Deleted', `Deleted ${target.ewbNumber}`);
+        addToast(`Deleted E-Way Bill ${target.ewbNumber}`, 'info');
+        return true;
+      } catch (e) {
+        syncError(e, 'Failed to delete E-Way Bill');
+        return false;
+      }
+    }
+
+    setEwayBills((prev) => prev.filter((x) => x.id !== id));
+    logAudit('Billing', 'E-Way Bill Deleted', `Deleted ${target.ewbNumber}`);
+    addToast(`Deleted E-Way Bill ${target.ewbNumber}`, 'info');
+    return true;
+  };
+
   // Dispatch
   const addDispatch = async (payload) => {
     const itemList = Array.isArray(payload.items) ? payload.items : [];
@@ -3041,6 +3149,11 @@ export function ErpProvider({ children }) {
         addDispatch,
         updateDispatch,
         deleteDispatch,
+        ewayBills,
+        addEwayBill,
+        updateEwayBill,
+        updateEwayBillStatus,
+        deleteEwayBill,
         materialRequests,
         vendors,
         procurementOrders,

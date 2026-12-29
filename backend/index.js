@@ -462,6 +462,50 @@ const mapDispatch = (r) => ({
   items: Array.isArray(r.items) ? r.items : []
 });
 
+const mapEwayBill = (r) => ({
+  id: r.id,
+  ewbNumber: r.ewb_number,
+  portalEwbNo: r.portal_ewb_no || '',
+  enteredAt: r.entered_at || '',
+  enteredBy: r.entered_by || '',
+  date: r.date,
+  validFrom: r.valid_from || '',
+  validUpto: r.valid_upto || '',
+  portal: r.portal || '1',
+  supplyType: r.supply_type || 'Outward',
+  subType: r.sub_type || 'Supply',
+  transactionType: r.transaction_type || 'Bill To - Ship To',
+  docType: r.doc_type || 'Tax Invoice',
+  docNumber: r.doc_number || '',
+  docDate: r.doc_date || '',
+  invoiceId: r.invoice_id || '',
+  dispatchId: r.dispatch_id || '',
+  customerId: r.customer_id || '',
+  fromName: r.from_name || '',
+  fromGstin: r.from_gstin || '',
+  fromAddress: r.from_address || '',
+  fromState: r.from_state || 'Gujarat',
+  fromPincode: r.from_pincode || '',
+  toName: r.to_name || '',
+  toGstin: r.to_gstin || '',
+  toAddress: r.to_address || '',
+  toState: r.to_state || 'Gujarat',
+  toPincode: r.to_pincode || '',
+  hsnOverride: r.hsn_override || '',
+  gstRate: toNum(r.gst_rate, 18),
+  transportMode: r.transport_mode || 'Road',
+  vehicleType: r.vehicle_type || 'Regular',
+  vehicleNumber: r.vehicle_number || '',
+  transporterName: r.transporter_name || '',
+  transporterId: r.transporter_id || '',
+  transporterDocNo: r.transporter_doc_no || '',
+  transporterDocDate: r.transporter_doc_date || '',
+  distanceKm: toNum(r.distance_km, 0),
+  status: r.status || 'Active',
+  notes: r.notes || '',
+  items: Array.isArray(r.items) ? r.items : []
+});
+
 async function fetchBootstrapData(auth = null, client = pool) {
   const { rows } = await client.query(`
     SELECT
@@ -485,6 +529,7 @@ async function fetchBootstrapData(auth = null, client = pool) {
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM purchase_orders ORDER BY date DESC, id DESC) t) AS purchase_orders,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM supplier_invoices ORDER BY date DESC, id DESC) t) AS supplier_invoices,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM dispatches ORDER BY date DESC, id DESC) t) AS dispatches,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM eway_bills ORDER BY date DESC, id DESC) t) AS eway_bills,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM audit_logs ORDER BY timestamp DESC, id DESC LIMIT 200) t) AS audit_logs
   `);
   const d = rows[0] || {};
@@ -563,6 +608,9 @@ async function fetchBootstrapData(auth = null, client = pool) {
       : [],
     dispatches: hasAny('dispatch', 'jobs', 'reports')
       ? (d.dispatches || []).map(mapDispatch)
+      : [],
+    ewayBills: hasAny('dashboard', 'billing', 'dispatch', 'reports')
+      ? (d.eway_bills || []).map(mapEwayBill)
       : [],
     auditLogs: hasAny('dashboard', 'users') ? (d.audit_logs || []) : [],
     ...procurementData
@@ -2522,6 +2570,215 @@ app.post('/api/payments', requireAnyModule(['billing']), withTx(async (req, clie
   );
   await writeAudit(client, 'Billing', 'Payment Receipt', `Received ₹${amt} against ${inv.invoice_number}`, p.actor);
   return { item: mapPayment(payRes.rows[0]), updatedInvoice: mapInvoice(updInv.rows[0]) };
+}));
+
+// E-Way Bills (GST EWB-01)
+const ALLOWED_EWB_STATUSES = new Set(['Draft', 'Active', 'Extended', 'Delivered', 'Cancelled']);
+
+function normalizeEwayBillItems(rawItems) {
+  const list = Array.isArray(rawItems) ? rawItems : [];
+  if (list.length === 0) {
+    throw Object.assign(new Error('Add at least one consignment item for the E-Way Bill.'), { statusCode: 400 });
+  }
+  return list.map((it, idx) => {
+    const description = String(it.description || it.itemName || '').trim();
+    if (!description) {
+      throw Object.assign(new Error(`Item #${idx + 1}: Description is required.`), { statusCode: 400 });
+    }
+    const qty = requirePositiveNum(it.qty ?? it.quantity, `Item #${idx + 1} quantity`);
+    const rate = toNum(it.rate ?? it.unitPrice, 0);
+    if (!Number.isFinite(rate) || rate < 0) {
+      throw Object.assign(new Error(`Item #${idx + 1}: rate cannot be negative.`), { statusCode: 400 });
+    }
+    return {
+      description,
+      hsn: String(it.hsn || '8415').trim() || '8415',
+      qty,
+      unit: String(it.unit || 'NOS').trim() || 'NOS',
+      rate
+    };
+  });
+}
+
+app.post('/api/eway-bills', requireAnyModule(['billing', 'dispatch']), withTx(async (req, client) => {
+  const p = req.body || {};
+  const customerId = nullableId(p.customerId);
+  if (customerId) {
+    const custCheck = await client.query('SELECT id FROM customers WHERE id = $1', [customerId]);
+    if (!custCheck.rows[0]) throw Object.assign(new Error('Selected customer was not found.'), { statusCode: 404 });
+  }
+  const toName = String(p.toName || '').trim();
+  if (!toName) {
+    throw Object.assign(new Error('Recipient / Consignee Name is required.'), { statusCode: 400 });
+  }
+  const cleanItems = normalizeEwayBillItems(p.items);
+  const ewbNumber = await nextCode(client, 'EWB-2026-', 'eway_bills', 'ewb_number');
+  const status = ALLOWED_EWB_STATUSES.has(p.status) ? p.status : 'Active';
+  const distanceKm = Math.max(0, toNum(p.distanceKm, 0));
+  const gstRate = Math.max(0, Math.min(100, toNum(p.gstRate, 18)));
+
+  const { rows } = await client.query(
+    `INSERT INTO eway_bills (
+      id, ewb_number, portal_ewb_no, entered_at, entered_by, date, valid_from, valid_upto, portal,
+      supply_type, sub_type, transaction_type, doc_type, doc_number, doc_date,
+      invoice_id, dispatch_id, customer_id,
+      from_name, from_gstin, from_address, from_state, from_pincode,
+      to_name, to_gstin, to_address, to_state, to_pincode,
+      hsn_override, gst_rate, transport_mode, vehicle_type, vehicle_number, transporter_name, transporter_id,
+      transporter_doc_no, transporter_doc_date, distance_km, status, notes, items
+    ) VALUES (
+      $1,$1,$2,$3,$4,$5,$6,$7,$8,
+      $9,$10,$11,$12,$13,$14,
+      $15,$16,$17,
+      $18,$19,$20,$21,$22,
+      $23,$24,$25,$26,$27,
+      $28,$29,$30,$31,$32,$33,$34,
+      $35,$36,$37,$38,$39,$40
+    ) RETURNING *`,
+    [
+      ewbNumber,
+      String(p.portalEwbNo || '').trim().toUpperCase(),
+      String(p.enteredAt || '').trim(),
+      String(p.enteredBy || '').trim(),
+      p.date || todayISO(),
+      String(p.validFrom || '').trim(),
+      String(p.validUpto || '').trim(),
+      String(p.portal || '1').trim() || '1',
+      String(p.supplyType || 'Outward').trim() || 'Outward',
+      String(p.subType || 'Supply').trim() || 'Supply',
+      String(p.transactionType || 'Bill To - Ship To').trim() || 'Bill To - Ship To',
+      String(p.docType || 'Tax Invoice').trim() || 'Tax Invoice',
+      String(p.docNumber || '').trim(),
+      String(p.docDate || todayISO()).trim(),
+      String(p.invoiceId || '').trim(),
+      String(p.dispatchId || '').trim(),
+      customerId,
+      String(p.fromName || 'A B ENTERPRISE').trim(),
+      String(p.fromGstin || '').trim().toUpperCase(),
+      String(p.fromAddress || '').trim(),
+      String(p.fromState || 'GUJARAT').trim() || 'GUJARAT',
+      String(p.fromPincode || '').trim(),
+      toName,
+      String(p.toGstin || '').trim().toUpperCase(),
+      String(p.toAddress || '').trim(),
+      String(p.toState || 'GUJARAT').trim() || 'GUJARAT',
+      String(p.toPincode || '').trim(),
+      String(p.hsnOverride || '').trim(),
+      gstRate,
+      String(p.transportMode || 'Road').trim() || 'Road',
+      String(p.vehicleType || 'Regular').trim() || 'Regular',
+      String(p.vehicleNumber || '').trim().toUpperCase(),
+      String(p.transporterName || '').trim(),
+      String(p.transporterId || '').trim().toUpperCase(),
+      String(p.transporterDocNo || '').trim(),
+      String(p.transporterDocDate || '').trim(),
+      distanceKm,
+      status,
+      String(p.notes || '').trim(),
+      JSON.stringify(cleanItems)
+    ]
+  );
+  await writeAudit(client, 'Billing', 'E-Way Bill Created', `Created ${ewbNumber} for ${toName}`, p.actor);
+  return { item: mapEwayBill(rows[0]) };
+}));
+
+app.put('/api/eway-bills/:id', requireAnyModule(['billing', 'dispatch']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const p = req.body || {};
+  const existingRes = await client.query('SELECT * FROM eway_bills WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('E-Way Bill not found'), { statusCode: 404 });
+
+  const customerId = p.customerId !== undefined ? nullableId(p.customerId) : existing.customer_id;
+  if (customerId) {
+    const custCheck = await client.query('SELECT id FROM customers WHERE id = $1', [customerId]);
+    if (!custCheck.rows[0]) throw Object.assign(new Error('Selected customer was not found.'), { statusCode: 404 });
+  }
+  const toName = p.toName !== undefined ? String(p.toName || '').trim() : existing.to_name;
+  if (!toName) {
+    throw Object.assign(new Error('Recipient / Consignee Name is required.'), { statusCode: 400 });
+  }
+  const cleanItems = normalizeEwayBillItems(p.items !== undefined ? p.items : existing.items);
+  const status = ALLOWED_EWB_STATUSES.has(p.status) ? p.status : existing.status;
+
+  const { rows } = await client.query(
+    `UPDATE eway_bills SET
+      portal_ewb_no = $1, entered_at = $2, entered_by = $3, date = $4, valid_from = $5, valid_upto = $6, portal = $7,
+      supply_type = $8, sub_type = $9, transaction_type = $10,
+      doc_type = $11, doc_number = $12, doc_date = $13, invoice_id = $14, dispatch_id = $15, customer_id = $16,
+      from_name = $17, from_gstin = $18, from_address = $19, from_state = $20, from_pincode = $21,
+      to_name = $22, to_gstin = $23, to_address = $24, to_state = $25, to_pincode = $26,
+      hsn_override = $27, gst_rate = $28, transport_mode = $29, vehicle_type = $30, vehicle_number = $31,
+      transporter_name = $32, transporter_id = $33, transporter_doc_no = $34, transporter_doc_date = $35,
+      distance_km = $36, status = $37, notes = $38, items = $39
+     WHERE id = $40 RETURNING *`,
+    [
+      p.portalEwbNo !== undefined ? String(p.portalEwbNo || '').trim().toUpperCase() : existing.portal_ewb_no,
+      p.enteredAt !== undefined ? String(p.enteredAt || '').trim() : existing.entered_at,
+      p.enteredBy !== undefined ? String(p.enteredBy || '').trim() : existing.entered_by,
+      p.date !== undefined ? String(p.date || existing.date) : existing.date,
+      p.validFrom !== undefined ? String(p.validFrom || '').trim() : existing.valid_from,
+      p.validUpto !== undefined ? String(p.validUpto || '').trim() : existing.valid_upto,
+      p.portal !== undefined ? String(p.portal || '1').trim() : existing.portal,
+      p.supplyType !== undefined ? String(p.supplyType || 'Outward').trim() : existing.supply_type,
+      p.subType !== undefined ? String(p.subType || 'Supply').trim() : existing.sub_type,
+      p.transactionType !== undefined ? String(p.transactionType || 'Bill To - Ship To').trim() : existing.transaction_type,
+      p.docType !== undefined ? String(p.docType || 'Tax Invoice').trim() : existing.doc_type,
+      p.docNumber !== undefined ? String(p.docNumber || '').trim() : existing.doc_number,
+      p.docDate !== undefined ? String(p.docDate || '').trim() : existing.doc_date,
+      p.invoiceId !== undefined ? String(p.invoiceId || '').trim() : existing.invoice_id,
+      p.dispatchId !== undefined ? String(p.dispatchId || '').trim() : existing.dispatch_id,
+      customerId,
+      p.fromName !== undefined ? String(p.fromName || '').trim() : existing.from_name,
+      p.fromGstin !== undefined ? String(p.fromGstin || '').trim().toUpperCase() : existing.from_gstin,
+      p.fromAddress !== undefined ? String(p.fromAddress || '').trim() : existing.from_address,
+      p.fromState !== undefined ? String(p.fromState || 'GUJARAT').trim() : existing.from_state,
+      p.fromPincode !== undefined ? String(p.fromPincode || '').trim() : existing.from_pincode,
+      toName,
+      p.toGstin !== undefined ? String(p.toGstin || '').trim().toUpperCase() : existing.to_gstin,
+      p.toAddress !== undefined ? String(p.toAddress || '').trim() : existing.to_address,
+      p.toState !== undefined ? String(p.toState || 'GUJARAT').trim() : existing.to_state,
+      p.toPincode !== undefined ? String(p.toPincode || '').trim() : existing.to_pincode,
+      p.hsnOverride !== undefined ? String(p.hsnOverride || '').trim() : existing.hsn_override,
+      Math.max(0, Math.min(100, toNum(p.gstRate, Number(existing.gst_rate ?? 18)))),
+      p.transportMode !== undefined ? String(p.transportMode || 'Road').trim() : existing.transport_mode,
+      p.vehicleType !== undefined ? String(p.vehicleType || 'Regular').trim() : existing.vehicle_type,
+      p.vehicleNumber !== undefined ? String(p.vehicleNumber || '').trim().toUpperCase() : existing.vehicle_number,
+      p.transporterName !== undefined ? String(p.transporterName || '').trim() : existing.transporter_name,
+      p.transporterId !== undefined ? String(p.transporterId || '').trim().toUpperCase() : existing.transporter_id,
+      p.transporterDocNo !== undefined ? String(p.transporterDocNo || '').trim() : existing.transporter_doc_no,
+      p.transporterDocDate !== undefined ? String(p.transporterDocDate || '').trim() : existing.transporter_doc_date,
+      Math.max(0, toNum(p.distanceKm, Number(existing.distance_km || 0))),
+      status,
+      p.notes !== undefined ? String(p.notes || '').trim() : existing.notes,
+      JSON.stringify(cleanItems),
+      id
+    ]
+  );
+  await writeAudit(client, 'Billing', 'E-Way Bill Updated', `Updated ${existing.ewb_number}`, p.actor);
+  return { item: mapEwayBill(rows[0]) };
+}));
+
+app.patch('/api/eway-bills/:id/status', requireAnyModule(['billing', 'dispatch']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const { status, actor } = req.body || {};
+  if (!ALLOWED_EWB_STATUSES.has(status)) {
+    throw Object.assign(new Error('Invalid E-Way Bill status.'), { statusCode: 400 });
+  }
+  const { rows } = await client.query('UPDATE eway_bills SET status = $1 WHERE id = $2 RETURNING *', [status, id]);
+  if (!rows[0]) throw Object.assign(new Error('E-Way Bill not found'), { statusCode: 404 });
+  await writeAudit(client, 'Billing', 'E-Way Bill Status', `${rows[0].ewb_number} marked ${status}`, actor);
+  return { item: mapEwayBill(rows[0]) };
+}));
+
+app.delete('/api/eway-bills/:id', requireAnyModule(['billing', 'dispatch']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const existingRes = await client.query('SELECT * FROM eway_bills WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('E-Way Bill not found'), { statusCode: 404 });
+  await client.query('DELETE FROM eway_bills WHERE id = $1', [id]);
+  await writeAudit(client, 'Billing', 'E-Way Bill Deleted', `Deleted ${existing.ewb_number}`, req.body?.actor);
+  return { ok: true, id };
 }));
 
 // Expenses

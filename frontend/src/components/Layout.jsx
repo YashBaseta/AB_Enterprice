@@ -22,6 +22,7 @@ export function Layout({ onOpenProcurementRequest, children }) {
     jobs,
     amcContracts,
     materials,
+    ewayBills,
     materialRequests,
     procurementOrders,
     markProcurementNotificationRead,
@@ -111,6 +112,15 @@ export function Layout({ onOpenProcurementRequest, children }) {
           results.push({ type: inv.docType === 'Proforma' ? 'Proforma' : 'Invoice', label: `${inv.docType} #${inv.invoiceNumber}`, sub: inv.status, page: 'billing' });
         }
       });
+      (ewayBills || []).forEach((ewb) => {
+        if (
+          String(ewb.ewbNumber || '').toLowerCase().includes(q) ||
+          String(ewb.portalEwbNo || '').toLowerCase().includes(q) ||
+          String(ewb.toName || '').toLowerCase().includes(q)
+        ) {
+          results.push({ type: 'E-Way Bill', label: `${ewb.portalEwbNo || ewb.ewbNumber} · ${ewb.toName}`, sub: ewb.status, page: 'billing' });
+        }
+      });
     }
     if (canAccess('machines')) {
       amcContracts.forEach((c) => {
@@ -154,7 +164,7 @@ export function Layout({ onOpenProcurementRequest, children }) {
       });
     }
     return results.slice(0, 10);
-  }, [searchTerm, customers, jobs, computed.invoiceDetails, amcContracts, materials, materialRequests, procurementOrders, currentRole, isAuthenticated]);
+  }, [searchTerm, customers, jobs, computed.invoiceDetails, ewayBills, amcContracts, materials, materialRequests, procurementOrders, currentRole, isAuthenticated]);
 
   const getBadge = (id) => {
     if (id === 'jobs' && computed.delayedJobs > 0) {

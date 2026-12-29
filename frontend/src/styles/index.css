@@ -806,6 +806,13 @@ body {
   align-items: center;
 }
 
+.proc-po-line-grid {
+  display: grid;
+  grid-template-columns: 1.55fr 1.25fr 88px 96px 34px;
+  gap: 6px;
+  align-items: center;
+}
+
 .dc-upload-box {
   border: 1.5px dashed var(--border-strong);
   border-radius: var(--radius-md);
@@ -1606,7 +1613,8 @@ body {
   .inv-line-grid,
   .dc-line-grid,
   .sup-inv-line-grid,
-  .srv-inv-line-grid {
+  .srv-inv-line-grid,
+  .proc-po-line-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
@@ -1620,7 +1628,8 @@ body {
   .sup-inv-line-grid > :first-child,
   .sup-inv-line-grid > :nth-child(2),
   .srv-inv-line-grid > :first-child,
-  .srv-inv-line-grid > :nth-child(2) {
+  .srv-inv-line-grid > :nth-child(2),
+  .proc-po-line-grid > :first-child {
     grid-column: 1 / -1;
   }
   .line-grid-header {

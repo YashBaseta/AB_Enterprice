@@ -818,7 +818,8 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
                     />
                     <input
                       type="number"
-                      min="1"
+                      min="0.01"
+                      step="any"
                       className="input mono"
                       placeholder="Qty"
                       value={it.qty}
@@ -833,6 +834,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       className="input mono"
                       placeholder="Supply ₹"
                       value={it.supplyRate}
@@ -841,6 +843,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       className="input mono"
                       placeholder="Insta ₹"
                       value={it.instaRate}
@@ -864,7 +867,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
 
             <div className="form-group">
               <label className="form-label">Discount (%)</label>
-              <input type="number" min="0" max="50" className="input" value={form.discountPercent} onChange={(e) => setForm({ ...form, discountPercent: e.target.value })} />
+              <input type="number" min="0" max="50" step="any" className="input" value={form.discountPercent} onChange={(e) => setForm({ ...form, discountPercent: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">GST Rate (%)</label>

@@ -754,7 +754,8 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
                     />
                     <input
                       type="number"
-                      min="1"
+                      min="0.01"
+                      step="any"
                       className="input mono"
                       value={it.qty}
                       onChange={(e) => updateItem(idx, 'qty', e.target.value)}
@@ -767,6 +768,7 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       className="input mono"
                       placeholder="Rate ₹"
                       value={it.rate}

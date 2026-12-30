@@ -330,7 +330,7 @@ export function MaterialsPage() {
             </div>
             <div className="form-group">
               <label className="form-label">Opening Stock Qty</label>
-              <input type="number" min="0" className="input" value={matForm.stockQty} onChange={(e) => setMatForm({ ...matForm, stockQty: e.target.value })} />
+              <input type="number" min="0" step="any" className="input" value={matForm.stockQty} onChange={(e) => setMatForm({ ...matForm, stockQty: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Unit (UOM)</label>
@@ -345,11 +345,11 @@ export function MaterialsPage() {
             </div>
             <div className="form-group">
               <label className="form-label">Purchase Price per Unit (₹)</label>
-              <input type="number" min="1" className="input" value={matForm.purchasePrice} onChange={(e) => setMatForm({ ...matForm, purchasePrice: e.target.value })} />
+              <input type="number" min="0.01" step="any" className="input" value={matForm.purchasePrice} onChange={(e) => setMatForm({ ...matForm, purchasePrice: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Minimum Stock Alert Level</label>
-              <input type="number" min="0" className="input" value={matForm.minStockLevel} onChange={(e) => setMatForm({ ...matForm, minStockLevel: e.target.value })} />
+              <input type="number" min="0" step="any" className="input" value={matForm.minStockLevel} onChange={(e) => setMatForm({ ...matForm, minStockLevel: e.target.value })} />
             </div>
             <div className="form-group full">
               <label className="form-label">Preferred Supplier</label>
@@ -404,11 +404,11 @@ export function MaterialsPage() {
             )}
             <div className="form-group">
               <label className="form-label">Quantity *</label>
-              <input type="number" min="1" className="input" required value={txForm.quantity} onChange={(e) => setTxForm({ ...txForm, quantity: e.target.value })} />
+              <input type="number" min="0.01" step="any" className="input" required value={txForm.quantity} onChange={(e) => setTxForm({ ...txForm, quantity: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Scrap Quantity (if any)</label>
-              <input type="number" min="0" className="input" value={txForm.scrapQty} onChange={(e) => setTxForm({ ...txForm, scrapQty: e.target.value })} />
+              <input type="number" min="0" step="any" className="input" value={txForm.scrapQty} onChange={(e) => setTxForm({ ...txForm, scrapQty: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">GRN / Issue Ref</label>

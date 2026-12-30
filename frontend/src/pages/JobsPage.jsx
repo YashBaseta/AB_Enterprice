@@ -542,7 +542,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
             </div>
             <div className="form-group">
               <label className="form-label">Units / Stages (Qty) *</label>
-              <input type="number" min="1" className="input" required value={jobForm.quantity} onChange={(e) => setJobForm({ ...jobForm, quantity: e.target.value })} />
+              <input type="number" min="0.01" step="any" className="input" required value={jobForm.quantity} onChange={(e) => setJobForm({ ...jobForm, quantity: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Linked AMC (If Any)</label>
@@ -555,15 +555,15 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
             </div>
             <div className="form-group">
               <label className="form-label">Avg. Rate per Unit (₹) *</label>
-              <input type="number" min="1" className="input" required value={jobForm.ratePerPiece} onChange={(e) => setJobForm({ ...jobForm, ratePerPiece: e.target.value })} />
+              <input type="number" min="0.01" step="any" className="input" required value={jobForm.ratePerPiece} onChange={(e) => setJobForm({ ...jobForm, ratePerPiece: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Est. Cost per Unit (₹)</label>
-              <input type="number" min="0" className="input" value={jobForm.estimatedCostPerPiece} onChange={(e) => setJobForm({ ...jobForm, estimatedCostPerPiece: e.target.value })} />
+              <input type="number" min="0" step="any" className="input" value={jobForm.estimatedCostPerPiece} onChange={(e) => setJobForm({ ...jobForm, estimatedCostPerPiece: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Est. Site Man-Hours</label>
-              <input type="number" min="1" className="input" value={jobForm.estimatedMachiningTimeHrs} onChange={(e) => setJobForm({ ...jobForm, estimatedMachiningTimeHrs: e.target.value })} />
+              <input type="number" min="0.01" step="any" className="input" value={jobForm.estimatedMachiningTimeHrs} onChange={(e) => setJobForm({ ...jobForm, estimatedMachiningTimeHrs: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Priority</label>

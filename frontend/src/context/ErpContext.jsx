@@ -199,6 +199,7 @@ export function ErpProvider({ children }) {
   const [invoices, setInvoices] = useState(savedLocal?.invoices || INITIAL_INVOICES);
   const [payments, setPayments] = useState(savedLocal?.payments || INITIAL_PAYMENTS);
   const [expenses, setExpenses] = useState(savedLocal?.expenses || INITIAL_EXPENSES);
+  const [cashExpenses, setCashExpenses] = useState(savedLocal?.cashExpenses || []);
   const [purchaseOrders, setPurchaseOrders] = useState(savedLocal?.purchaseOrders || INITIAL_PURCHASE_ORDERS);
   const [supplierInvoices, setSupplierInvoices] = useState(savedLocal?.supplierInvoices || []);
   const [dispatches, setDispatches] = useState(savedLocal?.dispatches || INITIAL_DISPATCHES);
@@ -249,6 +250,7 @@ export function ErpProvider({ children }) {
     setInvoices(data.invoices || []);
     setPayments(data.payments || []);
     setExpenses(data.expenses || []);
+    setCashExpenses(data.cashExpenses || []);
     setPurchaseOrders(data.purchaseOrders || []);
     setSupplierInvoices(data.supplierInvoices || []);
     setDispatches(data.dispatches || []);
@@ -379,6 +381,7 @@ export function ErpProvider({ children }) {
           invoices,
           payments,
           expenses,
+          cashExpenses,
           purchaseOrders,
           supplierInvoices,
           dispatches,
@@ -414,6 +417,7 @@ export function ErpProvider({ children }) {
     invoices,
     payments,
     expenses,
+    cashExpenses,
     purchaseOrders,
     supplierInvoices,
     dispatches,
@@ -1811,11 +1815,151 @@ export function ErpProvider({ children }) {
     }
 
     const id = nextCode('EXP-', expenses, 'id');
-    const exp = { id, date: todayISO(), ...payload, amount: Number(payload.amount || 0) };
+    const exp = { id, date: payload.date || todayISO(), ...payload, amount: Number(payload.amount || 0) };
     setExpenses((prev) => [exp, ...prev]);
     logAudit('Expenses', 'Expense Recorded', `${exp.category}: ₹${exp.amount.toLocaleString('en-IN')} (${exp.description})`);
     addToast(`Expense recorded: ${exp.category}`, 'success');
     return exp;
+  };
+
+  const updateExpense = async (id, payload) => {
+    const existing = expenses.find((e) => e.id === id);
+    if (!existing) return null;
+    const amt = Number(payload.amount ?? existing.amount ?? 0);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      addToast('Expense amount must be greater than zero.', 'warning');
+      return null;
+    }
+    if (backendConnected) {
+      try {
+        const { item } = await api.put(`/expenses/${id}`, { ...payload, amount: amt, actor: actorPayload });
+        if (!item) return null;
+        setExpenses((prev) => prev.map((e) => (e.id === id ? item : e)));
+        logAudit('Expenses', 'Expense Updated', `Updated ${id}: ${item.category} ₹${Number(item.amount).toLocaleString('en-IN')}`);
+        addToast(`Expense ${id} updated`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to update expense');
+        return null;
+      }
+    }
+
+    const updated = { ...existing, ...payload, amount: amt };
+    setExpenses((prev) => prev.map((e) => (e.id === id ? updated : e)));
+    logAudit('Expenses', 'Expense Updated', `Updated ${id}: ${updated.category} ₹${amt.toLocaleString('en-IN')}`);
+    addToast(`Expense ${id} updated`, 'success');
+    return updated;
+  };
+
+  const deleteExpense = async (id) => {
+    const target = expenses.find((e) => e.id === id);
+    if (!target) return false;
+    if (backendConnected) {
+      try {
+        await api.delete(`/expenses/${id}`, { actor: actorPayload });
+        setExpenses((prev) => prev.filter((e) => e.id !== id));
+        logAudit('Expenses', 'Expense Deleted', `Deleted ${id} (${target.category})`);
+        addToast(`Deleted expense ${id}`, 'info');
+        return true;
+      } catch (e) {
+        syncError(e, 'Failed to delete expense');
+        return false;
+      }
+    }
+
+    setExpenses((prev) => prev.filter((e) => e.id !== id));
+    logAudit('Expenses', 'Expense Deleted', `Deleted ${id} (${target.category})`);
+    addToast(`Deleted expense ${id}`, 'info');
+    return true;
+  };
+
+  // Cash Expense Management (Incoming / Outgoing separate register)
+  const addCashExpense = async (payload) => {
+    const amt = Number(payload.amount || 0);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      addToast('Amount must be greater than zero.', 'warning');
+      return null;
+    }
+    if (backendConnected) {
+      try {
+        const { item } = await api.post('/cash-expenses', { ...payload, actor: actorPayload });
+        if (!item) return null;
+        setCashExpenses((prev) => upsertById(prev, item, true));
+        logAudit('Expenses', `Cash ${item.entryType} Recorded`, `${item.id}: ${item.paymentType} ₹${Number(item.amount).toLocaleString('en-IN')}`);
+        addToast(`Cash ${item.entryType.toLowerCase()} entry saved (${item.id})`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to save cash entry');
+        return null;
+      }
+    }
+
+    const id = nextCode('CSH-', cashExpenses, 'id');
+    const item = {
+      id,
+      date: payload.date || todayISO(),
+      entryType: payload.entryType || 'Incoming',
+      sourceName: String(payload.sourceName || '').trim(),
+      personName: String(payload.personName || '').trim(),
+      reason: String(payload.reason || '').trim(),
+      paymentType: payload.paymentType || 'Cash',
+      amount: amt
+    };
+    setCashExpenses((prev) => [item, ...prev]);
+    logAudit('Expenses', `Cash ${item.entryType} Recorded`, `${id}: ${item.paymentType} ₹${amt.toLocaleString('en-IN')}`);
+    addToast(`Cash ${item.entryType.toLowerCase()} entry saved (${id})`, 'success');
+    return item;
+  };
+
+  const updateCashExpense = async (id, payload) => {
+    const existing = cashExpenses.find((c) => c.id === id);
+    if (!existing) return null;
+    const amt = Number(payload.amount ?? existing.amount ?? 0);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      addToast('Amount must be greater than zero.', 'warning');
+      return null;
+    }
+    if (backendConnected) {
+      try {
+        const { item } = await api.put(`/cash-expenses/${id}`, { ...payload, amount: amt, actor: actorPayload });
+        if (!item) return null;
+        setCashExpenses((prev) => prev.map((c) => (c.id === id ? item : c)));
+        logAudit('Expenses', 'Cash Entry Updated', `Updated ${id}: ${item.entryType} ${item.paymentType} ₹${Number(item.amount).toLocaleString('en-IN')}`);
+        addToast(`Cash entry ${id} updated`, 'success');
+        return item;
+      } catch (e) {
+        syncError(e, 'Failed to update cash entry');
+        return null;
+      }
+    }
+
+    const updated = { ...existing, ...payload, amount: amt };
+    setCashExpenses((prev) => prev.map((c) => (c.id === id ? updated : c)));
+    logAudit('Expenses', 'Cash Entry Updated', `Updated ${id}: ${updated.entryType} ${updated.paymentType} ₹${amt.toLocaleString('en-IN')}`);
+    addToast(`Cash entry ${id} updated`, 'success');
+    return updated;
+  };
+
+  const deleteCashExpense = async (id) => {
+    const target = cashExpenses.find((c) => c.id === id);
+    if (!target) return false;
+    if (backendConnected) {
+      try {
+        await api.delete(`/cash-expenses/${id}`, { actor: actorPayload });
+        setCashExpenses((prev) => prev.filter((c) => c.id !== id));
+        logAudit('Expenses', 'Cash Entry Deleted', `Deleted ${id}`);
+        addToast(`Deleted cash entry ${id}`, 'info');
+        return true;
+      } catch (e) {
+        syncError(e, 'Failed to delete cash entry');
+        return false;
+      }
+    }
+
+    setCashExpenses((prev) => prev.filter((c) => c.id !== id));
+    logAudit('Expenses', 'Cash Entry Deleted', `Deleted ${id}`);
+    addToast(`Deleted cash entry ${id}`, 'info');
+    return true;
   };
 
   // Suppliers & Purchase Orders
@@ -3145,6 +3289,12 @@ export function ErpProvider({ children }) {
         recordPayment,
         expenses,
         addExpense,
+        updateExpense,
+        deleteExpense,
+        cashExpenses,
+        addCashExpense,
+        updateCashExpense,
+        deleteCashExpense,
         dispatches,
         addDispatch,
         updateDispatch,

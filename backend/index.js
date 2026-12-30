@@ -386,6 +386,17 @@ const mapExpense = (r) => ({
   jobId: r.job_id
 });
 
+const mapCashExpense = (r) => ({
+  id: r.id,
+  date: r.date,
+  entryType: r.entry_type || 'Incoming',
+  sourceName: r.source_name || '',
+  personName: r.person_name || '',
+  reason: r.reason || '',
+  paymentType: r.payment_type || 'Cash',
+  amount: Number(r.amount || 0)
+});
+
 const mapPo = (r) => ({
   id: r.id,
   poNumber: r.po_number,
@@ -526,6 +537,7 @@ async function fetchBootstrapData(auth = null, client = pool) {
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM invoices ORDER BY date DESC, id DESC) t) AS invoices,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM payments ORDER BY date DESC, id DESC) t) AS payments,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM expenses ORDER BY date DESC, id DESC) t) AS expenses,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM cash_expenses ORDER BY date DESC, id DESC) t) AS cash_expenses,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM purchase_orders ORDER BY date DESC, id DESC) t) AS purchase_orders,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM supplier_invoices ORDER BY date DESC, id DESC) t) AS supplier_invoices,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM dispatches ORDER BY date DESC, id DESC) t) AS dispatches,
@@ -599,6 +611,9 @@ async function fetchBootstrapData(auth = null, client = pool) {
       : [],
     expenses: hasAny('dashboard', 'expenses', 'reports')
       ? (d.expenses || []).map(mapExpense)
+      : [],
+    cashExpenses: hasAny('dashboard', 'expenses', 'reports')
+      ? (d.cash_expenses || []).map(mapCashExpense)
       : [],
     purchaseOrders: hasAny('suppliers', 'reports')
       ? (d.purchase_orders || []).map(mapPo)
@@ -2788,13 +2803,142 @@ app.post('/api/expenses', requireAnyModule(['expenses']), withTx(async (req, cli
   if (!category) throw Object.assign(new Error('Expense category is required.'), { statusCode: 400 });
   const id = await nextCode(client, 'EXP-', 'expenses', 'id');
   const amt = requirePositiveNum(p.amount, 'Expense amount');
+  const expDate = String(p.date || '').trim() || todayISO();
   const { rows } = await client.query(
     `INSERT INTO expenses (id, date, category, description, amount, vendor, job_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-    [id, todayISO(), category, p.description || '', amt, p.vendor || '', p.jobId || '']
+    [id, expDate, category, p.description || '', amt, p.vendor || '', p.jobId || '']
   );
   await writeAudit(client, 'Expenses', 'Expense Recorded', `${category}: ₹${amt}`, p.actor);
   return { item: mapExpense(rows[0]) };
+}));
+
+app.put('/api/expenses/:id', requireAnyModule(['expenses']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const p = req.body || {};
+  const existingRes = await client.query('SELECT * FROM expenses WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Expense entry not found'), { statusCode: 404 });
+
+  const category = p.category !== undefined ? String(p.category || '').trim() : existing.category;
+  if (!category) throw Object.assign(new Error('Expense category is required.'), { statusCode: 400 });
+  const amt = p.amount !== undefined ? requirePositiveNum(p.amount, 'Expense amount') : Number(existing.amount || 0);
+  const expDate = p.date !== undefined ? (String(p.date || '').trim() || existing.date) : existing.date;
+  const description = p.description !== undefined ? String(p.description || '').trim() : existing.description;
+  const vendor = p.vendor !== undefined ? String(p.vendor || '').trim() : existing.vendor;
+  const jobId = p.jobId !== undefined ? String(p.jobId || '').trim() : existing.job_id;
+
+  const { rows } = await client.query(
+    `UPDATE expenses
+     SET date = $1, category = $2, description = $3, amount = $4, vendor = $5, job_id = $6
+     WHERE id = $7 RETURNING *`,
+    [expDate, category, description, amt, vendor, jobId, id]
+  );
+  await writeAudit(client, 'Expenses', 'Expense Updated', `Updated ${id} (${category}: ₹${amt})`, p.actor);
+  return { item: mapExpense(rows[0]) };
+}));
+
+app.delete('/api/expenses/:id', requireAnyModule(['expenses']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const existingRes = await client.query('SELECT * FROM expenses WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Expense entry not found'), { statusCode: 404 });
+  await client.query('DELETE FROM expenses WHERE id = $1', [id]);
+  await writeAudit(client, 'Expenses', 'Expense Deleted', `Deleted ${id} (${existing.category}: ₹${Number(existing.amount || 0)})`, req.body?.actor);
+  return { ok: true, id };
+}));
+
+function normalizeCashPaymentType(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s || s === 'cash') return 'Cash';
+  if (s === 'cheque' || s === 'check') return 'Cheque';
+  if (s === 'gpay' || s === 'g-pay' || s === 'google pay' || s === 'upi') return 'GPay';
+  throw Object.assign(new Error('Payment type must be Cash, Cheque, or GPay.'), { statusCode: 400 });
+}
+
+function normalizeCashExpensePayload(p, existing = null) {
+  const entryType = String(p.entryType ?? existing?.entry_type ?? 'Incoming').trim();
+  if (entryType !== 'Incoming' && entryType !== 'Outgoing') {
+    throw Object.assign(new Error('Entry type must be Incoming or Outgoing.'), { statusCode: 400 });
+  }
+  const paymentType = normalizeCashPaymentType(p.paymentType ?? existing?.payment_type ?? 'Cash');
+  const amt = requirePositiveNum(p.amount ?? existing?.amount, 'Amount');
+  const expDate = String(p.date ?? existing?.date ?? '').trim() || todayISO();
+  const personName = String(p.personName ?? existing?.person_name ?? '').trim();
+  const sourceName = String(p.sourceName ?? existing?.source_name ?? '').trim();
+  const reason = String(p.reason ?? existing?.reason ?? '').trim();
+
+  if (entryType === 'Incoming' && !sourceName) {
+    throw Object.assign(new Error('Site / Project / Company name is required for incoming cash entry.'), { statusCode: 400 });
+  }
+  if (!personName) {
+    throw Object.assign(new Error(entryType === 'Incoming' ? 'Name of person receiving the amount is required.' : 'Person name is required.'), { statusCode: 400 });
+  }
+  if (entryType === 'Outgoing' && !reason) {
+    throw Object.assign(new Error('Reason is required for outgoing expense entry.'), { statusCode: 400 });
+  }
+
+  return { entryType, sourceName, personName, reason, paymentType, amt, expDate };
+}
+
+// Cash Expense Management (Dedicated Cash Register)
+app.post('/api/cash-expenses', requireAnyModule(['expenses']), withTx(async (req, client) => {
+  const p = req.body || {};
+  const norm = normalizeCashExpensePayload(p);
+  const id = await nextCode(client, 'CSH-', 'cash_expenses', 'id');
+  const { rows } = await client.query(
+    `INSERT INTO cash_expenses (id, date, entry_type, source_name, person_name, reason, payment_type, amount)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    [id, norm.expDate, norm.entryType, norm.sourceName, norm.personName, norm.reason, norm.paymentType, norm.amt]
+  );
+  await writeAudit(
+    client,
+    'Expenses',
+    `Cash ${norm.entryType} Recorded`,
+    `${id}: ${norm.entryType} ${norm.paymentType} ₹${norm.amt} (${norm.entryType === 'Incoming' ? norm.sourceName : norm.reason} · ${norm.personName})`,
+    p.actor
+  );
+  return { item: mapCashExpense(rows[0]) };
+}));
+
+app.put('/api/cash-expenses/:id', requireAnyModule(['expenses']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const p = req.body || {};
+  const existingRes = await client.query('SELECT * FROM cash_expenses WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Cash expense entry not found'), { statusCode: 404 });
+
+  const norm = normalizeCashExpensePayload(p, existing);
+  const { rows } = await client.query(
+    `UPDATE cash_expenses
+     SET date = $1, entry_type = $2, source_name = $3, person_name = $4, reason = $5, payment_type = $6, amount = $7
+     WHERE id = $8 RETURNING *`,
+    [norm.expDate, norm.entryType, norm.sourceName, norm.personName, norm.reason, norm.paymentType, norm.amt, id]
+  );
+  await writeAudit(
+    client,
+    'Expenses',
+    'Cash Entry Updated',
+    `Updated ${id}: ${norm.entryType} ${norm.paymentType} ₹${norm.amt} (${norm.personName})`,
+    p.actor
+  );
+  return { item: mapCashExpense(rows[0]) };
+}));
+
+app.delete('/api/cash-expenses/:id', requireAnyModule(['expenses']), withTx(async (req, client) => {
+  const { id } = req.params;
+  const existingRes = await client.query('SELECT * FROM cash_expenses WHERE id = $1', [id]);
+  const existing = existingRes.rows[0];
+  if (!existing) throw Object.assign(new Error('Cash expense entry not found'), { statusCode: 404 });
+  await client.query('DELETE FROM cash_expenses WHERE id = $1', [id]);
+  await writeAudit(
+    client,
+    'Expenses',
+    'Cash Entry Deleted',
+    `Deleted ${id} (${existing.entry_type} ${existing.payment_type}: ₹${Number(existing.amount || 0)})`,
+    req.body?.actor
+  );
+  return { ok: true, id };
 }));
 
 function normalizeDispatchItems(rawItems) {

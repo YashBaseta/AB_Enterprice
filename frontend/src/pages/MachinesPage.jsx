@@ -751,7 +751,7 @@ export function MachinesPage() {
             </div>
             <div className="form-group">
               <label className="form-label">Annual Contract Value (₹)</label>
-              <input type="number" className="input" value={amcForm.annualValue} onChange={(e) => setAmcForm({ ...amcForm, annualValue: e.target.value })} />
+              <input type="number" min="0" step="any" className="input" value={amcForm.annualValue} onChange={(e) => setAmcForm({ ...amcForm, annualValue: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Start Date</label>
@@ -802,7 +802,7 @@ export function MachinesPage() {
             </div>
             <div className="form-group">
               <label className="form-label">Spares / Gas Cost (₹)</label>
-              <input type="number" min="0" className="input" value={srvForm.cost} onChange={(e) => setSrvForm({ ...srvForm, cost: e.target.value })} />
+              <input type="number" min="0" step="any" className="input" value={srvForm.cost} onChange={(e) => setSrvForm({ ...srvForm, cost: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Service Duration (Hrs)</label>

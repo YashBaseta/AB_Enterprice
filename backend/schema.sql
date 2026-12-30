@@ -322,6 +322,17 @@ CREATE TABLE IF NOT EXISTS expenses (
   job_id TEXT DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS cash_expenses (
+  id TEXT PRIMARY KEY,
+  date TEXT NOT NULL,
+  entry_type TEXT NOT NULL DEFAULT 'Incoming',
+  source_name TEXT DEFAULT '',
+  person_name TEXT NOT NULL DEFAULT '',
+  reason TEXT DEFAULT '',
+  payment_type TEXT NOT NULL DEFAULT 'Cash',
+  amount NUMERIC(14, 2) NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS purchase_orders (
   id TEXT PRIMARY KEY,
   po_number TEXT UNIQUE NOT NULL,

@@ -60,8 +60,10 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await page.goForward();
     await expect(page).toHaveURL(/#quotations$/);
 
-    // Escape closes modal
+    // Clicking outside modal backdrop does NOT close modal; Close button or Escape does
     await page.click('button:has-text("Manual Quotation")');
+    await expect(page.locator('[role="dialog"]')).toBeVisible();
+    await page.locator('.modal-backdrop').click({ position: { x: 8, y: 8 } });
     await expect(page.locator('[role="dialog"]')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('[role="dialog"]')).toHaveCount(0);
@@ -887,6 +889,249 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     expect(await page.locator('.print-doc').innerText()).not.toMatch(/Unit Price|Subtotal|Grand Total|₹/i);
     await page.click('.modal-header button[aria-label="Close"]');
 
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Quotation and Billing rate & quantity inputs accept decimal float values without step validation errors', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+
+    await page.goto('/');
+    await page.fill('#login-user-id', ADMIN_USER);
+    await page.fill('#login-password', ADMIN_PASS);
+    await page.click('button[type="submit"]');
+    await expect(page.locator('h1.page-title')).toContainText('Welcome back');
+
+    const quoteTitle = `Float Rate Quote ${Date.now()}`;
+    await page.click('button.nav-item:has-text("Quotations & BOQ")');
+    await page.click('button:has-text("Manual Quotation")');
+    await expect(page.locator('.modal')).toBeVisible();
+
+    const qtnCustSelect = page.locator('.modal-body select').first();
+    if ((await qtnCustSelect.count()) > 0 && !(await qtnCustSelect.inputValue())) {
+      await qtnCustSelect.selectOption({ index: 1 });
+    }
+    await page.fill('input[placeholder*="SITC of 4-Way"]', quoteTitle);
+    await page.fill('input[placeholder*="16th Floor"]', 'Micron Sanand Site');
+
+    const boqRow = page.locator('.boq-line-grid:not(.line-grid-header)').first();
+    await boqRow.locator('input[required]').fill('22 G GI CORNER');
+    await boqRow.locator('input[placeholder="Qty"]').fill('500.5');
+    await boqRow.locator('input[placeholder="Supply ₹"]').fill('9.5');
+    await boqRow.locator('input[placeholder="Insta ₹"]').fill('2.25');
+
+    const isQuoteValid = await page.locator('#qtn-form').evaluate((form) => form.checkValidity());
+    expect(isQuoteValid).toBe(true);
+
+    await page.click('button:has-text("Create Quotation")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+    await expect(page.locator(`tr:has-text("${quoteTitle}")`)).toBeVisible();
+
+    // Edit quotation and update Supply rate to another float value
+    await page.locator(`tr:has-text("${quoteTitle}") button:has-text("Edit")`).click();
+    await expect(page.locator('.modal')).toBeVisible();
+    await expect(boqRow.locator('input[placeholder="Supply ₹"]')).toHaveValue('9.5');
+    await boqRow.locator('input[placeholder="Supply ₹"]').fill('14.75');
+    expect(await page.locator('#qtn-form').evaluate((form) => form.checkValidity())).toBe(true);
+    await page.click('button:has-text("Save Changes")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    // Reload and confirm decimal values persisted end-to-end
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator(`tr:has-text("${quoteTitle}") button:has-text("Edit")`).click();
+    await expect(page.locator('.modal')).toBeVisible();
+    await expect(boqRow.locator('input[placeholder="Qty"]')).toHaveValue('500.5');
+    await expect(boqRow.locator('input[placeholder="Supply ₹"]')).toHaveValue('14.75');
+    await expect(boqRow.locator('input[placeholder="Insta ₹"]')).toHaveValue('2.25');
+    await page.click('.modal-footer button:has-text("Cancel")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    // Billing Tax Invoice line item Qty & Rate accept floats
+    await page.click('button.nav-item:has-text("Proforma & Tax Invoices")');
+    await page.click('button:has-text("Generate Tax Invoice")');
+    await expect(page.locator('.modal')).toBeVisible();
+
+    const invRow = page.locator('.inv-line-grid:not(.line-grid-header)').first();
+    await invRow.locator('input[placeholder="Description of Goods / HVAC Service"]').fill('Float Rate Corner Bracket');
+    await invRow.locator('input[type="number"]').nth(0).fill('10.5');
+    await invRow.locator('input[placeholder="Rate ₹"]').fill('9.5');
+
+    const isInvValid = await page.locator('.modal-body form').evaluate((form) => form.checkValidity());
+    expect(isInvValid).toBe(true);
+    await page.click('.modal-footer button[type="submit"]');
+    await expect(page.locator('.modal')).toHaveCount(0);
+    await expect(page.locator('button.tab-btn:has-text("Tax Invoices")')).toContainText('Tax Invoices');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Expenses & P&L supports editing and deleting expense entries with persistence and detail actions', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+
+    await page.goto('/');
+    await page.fill('#login-user-id', ADMIN_USER);
+    await page.fill('#login-password', ADMIN_PASS);
+    await page.click('button[type="submit"]');
+    await expect(page.locator('h1.page-title')).toContainText('Welcome back');
+
+    const desc1 = `QA Office Expense ${Date.now()}`;
+    const desc2 = `Updated ${desc1}`;
+
+    await page.click('button.nav-item:has-text("Expenses & P&L")');
+    await page.click('button:has-text("Record Expense")');
+    await expect(page.locator('.modal')).toBeVisible();
+
+    await page.fill('#exp-form input[placeholder="Select or enter category..."]', 'Office Rent');
+    await page.fill('#exp-form input[type="number"]', '1250.5');
+    await page.fill('#exp-form .form-group:has-text("Description") input', desc1);
+    await page.fill('#exp-form .form-group:has-text("Vendor / Payee") input', 'Akshay');
+    await page.click('button[form="exp-form"]:has-text("Save Expense")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    const row1 = page.locator(`tr:has-text("${desc1}")`);
+    await expect(row1).toBeVisible();
+    await expect(row1.locator('button:has-text("Edit")')).toBeVisible();
+    await expect(row1.locator('button:has-text("Delete")')).toBeVisible();
+    await expect(row1).toContainText('1,250.50');
+
+    // Clicking the row opens RowDetailModal with Edit Expense & Delete Expense actions
+    await row1.locator('td').first().click();
+    await expect(page.locator('.modal-title')).toContainText('Expense Voucher');
+    await expect(page.locator('.modal-footer button:has-text("Edit Expense")')).toBeVisible();
+    await expect(page.locator('.modal-footer button:has-text("Delete Expense")')).toBeVisible();
+    await page.click('.modal-footer button:has-text("Edit Expense")');
+
+    // Edit form prefilled and saves updated float amount, category, and description
+    await expect(page.locator('.modal-title')).toContainText('Edit Expense');
+    await expect(page.locator('#exp-form input[type="number"]')).toHaveValue('1250.5');
+    await page.fill('#exp-form input[placeholder="Select or enter category..."]', 'Petrol');
+    await page.fill('#exp-form input[type="number"]', '2400.75');
+    await page.fill('#exp-form .form-group:has-text("Description") input', desc2);
+    await page.click('button[form="exp-form"]:has-text("Save Changes")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    // Reload and confirm edits persisted
+    await page.reload({ waitUntil: 'networkidle' });
+    const row2 = page.locator(`tr:has-text("${desc2}")`);
+    await expect(row2).toBeVisible();
+    await expect(row2).toContainText('Petrol');
+    await expect(row2).toContainText('2,400.75');
+
+    // Delete cancel preserves row; confirming Delete Expense removes row permanently
+    await row2.locator('button:has-text("Delete")').click();
+    await expect(page.locator('.modal-title')).toContainText('Delete Expense');
+    await page.click('.modal-footer button:has-text("Cancel")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+    await expect(row2).toBeVisible();
+
+    await row2.locator('button:has-text("Delete")').click();
+    await page.click('.modal-footer button:has-text("Delete Expense")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+    await expect(page.locator(`tr:has-text("${desc2}")`)).toHaveCount(0);
+
+    await page.reload({ waitUntil: 'networkidle' });
+    await expect(page.locator(`tr:has-text("${desc2}")`)).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Cash Expense Management tab tracks separate Incoming/Outgoing Cash, Cheque, and GPay entries with Add, Edit, and Delete', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+
+    await page.goto('/');
+    await page.fill('#login-user-id', ADMIN_USER);
+    await page.fill('#login-password', ADMIN_PASS);
+    await page.click('button[type="submit"]');
+    await expect(page.locator('h1.page-title')).toContainText('Welcome back');
+
+    const siteSrc = `QA Cash Site ${Date.now()}`;
+    const outReason = `QA Cash Petrol ${Date.now()}`;
+
+    await page.click('button.nav-item:has-text("Expenses & P&L")');
+    const regularTabTextBefore = await page.locator('button.tab-btn:has-text("Expense Ledger")').innerText();
+
+    await page.click('button.tab-btn:has-text("Cash Expense Management")');
+    // Regular EXP-* entries must not leak into Cash Expense Management
+    await expect(page.locator('tbody tr:has-text("EXP-")')).toHaveCount(0);
+
+    // 1) Add Incoming entry (Site/Project/Company, Total Amount, Type, Person taking amount)
+    await page.click('button:has-text("Add Cash Entry")');
+    await expect(page.locator('.modal')).toBeVisible();
+    await page.fill('#cash-exp-form .form-group:has-text("Site / Project / Company") input', siteSrc);
+    await page.fill('#cash-exp-form input[type="number"]', '15000.5');
+    await page.selectOption('#cash-exp-form select', 'GPay');
+    await page.fill('#cash-exp-form .form-group:has-text("Person Who Took Amount") input', 'Akshay');
+    await page.click('button[form="cash-exp-form"]:has-text("Save Cash Entry")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    const inRow = page.locator(`tr:has-text("${siteSrc}")`);
+    await expect(inRow).toBeVisible();
+    await expect(inRow).toContainText('Incoming');
+    await expect(inRow).toContainText('GPay');
+    await expect(inRow).toContainText('Akshay');
+    await expect(inRow).toContainText('15,000.50');
+
+    // 2) Add Outgoing entry (Person Name, Reason, Amount, Type)
+    await page.click('button:has-text("Add Cash Entry")');
+    await page.click('#cash-exp-form button:has-text("Outgoing (Expense)")');
+    await page.fill('#cash-exp-form .form-group:has-text("Person Name") input', 'Ramesh');
+    await page.fill('#cash-exp-form input[type="number"]', '450.25');
+    await page.selectOption('#cash-exp-form select', 'Cash');
+    await page.fill('#cash-exp-form .form-group:has-text("Reason") input', outReason);
+    await page.click('button[form="cash-exp-form"]:has-text("Save Cash Entry")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    const outRow = page.locator(`tr:has-text("${outReason}")`);
+    await expect(outRow).toBeVisible();
+    await expect(outRow).toContainText('Outgoing');
+    await expect(outRow).toContainText('Cash');
+    await expect(outRow).toContainText('Ramesh');
+    await expect(outRow).toContainText('450.25');
+
+    // Regular Expense Ledger count remains untouched (completely separate!)
+    await expect(page.locator('button.tab-btn:has-text("Expense Ledger")')).toHaveText(regularTabTextBefore);
+
+    // Filter by Type: Cash hides GPay incoming row and shows only Cash row
+    await page.locator('.toolbar select').nth(1).selectOption('Cash');
+    await expect(page.locator(`tr:has-text("${siteSrc}")`)).toHaveCount(0);
+    await expect(outRow).toBeVisible();
+    await page.locator('.toolbar select').nth(1).selectOption('All');
+
+    // 3) Edit Outgoing entry via Edit button -> update to Cheque & 550.75
+    await outRow.locator('button:has-text("Edit")').click();
+    await expect(page.locator('.modal-title')).toContainText('Edit Cash Entry');
+    await expect(page.locator('#cash-exp-form input[type="number"]')).toHaveValue('450.25');
+    await page.selectOption('#cash-exp-form select', 'Cheque');
+    await page.fill('#cash-exp-form input[type="number"]', '550.75');
+    await page.click('button[form="cash-exp-form"]:has-text("Save Changes")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    // Reload and confirm persisted updates
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.click('button.tab-btn:has-text("Cash Expense Management")');
+    const updatedOutRow = page.locator(`tr:has-text("${outReason}")`);
+    await expect(updatedOutRow).toBeVisible();
+    await expect(updatedOutRow).toContainText('Cheque');
+    await expect(updatedOutRow).toContainText('550.75');
+
+    // Clicking row opens RowDetailModal with Edit Cash Entry & Delete Cash Entry
+    await updatedOutRow.locator('td').first().click();
+    await expect(page.locator('.modal-title')).toContainText('Cash Entry');
+    await expect(page.locator('.modal-footer button:has-text("Edit Cash Entry")')).toBeVisible();
+    await page.click('.modal-footer button:has-text("Delete Cash Entry")');
+    await expect(page.locator('.modal-title')).toContainText('Delete Cash Entry');
+    await page.click('.modal-footer button:has-text("Delete Entry")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+    await expect(page.locator(`tr:has-text("${outReason}")`)).toHaveCount(0);
+
+    // Clean up incoming entry via Delete button too
+    await page.locator(`tr:has-text("${siteSrc}") button:has-text("Delete")`).click();
+    await page.click('.modal-footer button:has-text("Delete Entry")');
+    await expect(page.locator(`tr:has-text("${siteSrc}")`)).toHaveCount(0);
+
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.click('button.tab-btn:has-text("Cash Expense Management")');
+    await expect(page.locator(`tr:has-text("${siteSrc}")`)).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
 });

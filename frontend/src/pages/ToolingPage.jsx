@@ -327,7 +327,7 @@ export function ToolingPage() {
             </div>
             <div className="form-group">
               <label className="form-label">Opening Qty</label>
-              <input type="number" min="0" className="input" value={itemForm.stockQty} onChange={(e) => setItemForm({ ...itemForm, stockQty: e.target.value })} />
+              <input type="number" min="0" step="any" className="input" value={itemForm.stockQty} onChange={(e) => setItemForm({ ...itemForm, stockQty: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">UOM</label>
@@ -335,11 +335,11 @@ export function ToolingPage() {
             </div>
             <div className="form-group">
               <label className="form-label">Unit Cost (₹)</label>
-              <input type="number" min="0" className="input" value={itemForm.unitCost} onChange={(e) => setItemForm({ ...itemForm, unitCost: e.target.value })} />
+              <input type="number" min="0" step="any" className="input" value={itemForm.unitCost} onChange={(e) => setItemForm({ ...itemForm, unitCost: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Min Stock</label>
-              <input type="number" min="0" className="input" value={itemForm.minStock} onChange={(e) => setItemForm({ ...itemForm, minStock: e.target.value })} />
+              <input type="number" min="0" step="any" className="input" value={itemForm.minStock} onChange={(e) => setItemForm({ ...itemForm, minStock: e.target.value })} />
             </div>
           </form>
         </Modal>
@@ -410,7 +410,7 @@ export function ToolingPage() {
             )}
             <div className="form-group">
               <label className="form-label">Quantity</label>
-              <input type="number" min="1" className="input" value={txForm.quantity} onChange={(e) => setTxForm({ ...txForm, quantity: e.target.value })} />
+              <input type="number" min="0.01" step="any" className="input" value={txForm.quantity} onChange={(e) => setTxForm({ ...txForm, quantity: e.target.value })} />
             </div>
             <div className="form-group">
               <label className="form-label">Notes</label>

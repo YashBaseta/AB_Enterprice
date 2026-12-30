@@ -28,7 +28,7 @@ export function Modal({ title, onClose, children, footer, large = false, printab
   return (
     <div
       className={`modal-backdrop ${printable ? 'modal-backdrop-printable' : 'no-print'}`}
-      onClick={onClose}
+      onClick={(e) => e.stopPropagation()}
     >
       <div
         className={`modal ${large ? 'modal-lg' : ''}`}

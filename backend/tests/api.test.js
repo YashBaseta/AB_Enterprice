@@ -194,6 +194,91 @@ test('AB ENTERPRISE API Integration & Security Suite', { skip: !QA_DB_URL ? 'Set
     const negExp = await apiReq('POST', '/api/expenses', { category: 'Other', description: 'X', amount: -50 }, auth);
     assert.equal(negExp.status, 400);
 
+    // Expense create, update (PUT), and delete (DELETE)
+    const expCreate = await apiReq('POST', '/api/expenses', {
+      category: 'Site Labour',
+      description: 'Daily Site Helper',
+      amount: 1200.5,
+      vendor: 'Ramesh',
+      jobId
+    }, auth);
+    assert.equal(expCreate.status, 200);
+    const expId = expCreate.json.item.id;
+    assert.equal(expCreate.json.item.amount, 1200.5);
+
+    const expUpd = await apiReq('PUT', `/api/expenses/${expId}`, {
+      category: 'Office Rent',
+      description: 'Updated Site Helper & Travel',
+      amount: 1850.75,
+      vendor: 'Akshay',
+      date: '2026-12-28'
+    }, auth);
+    assert.equal(expUpd.status, 200);
+    assert.equal(expUpd.json.item.category, 'Office Rent');
+    assert.equal(expUpd.json.item.amount, 1850.75);
+    assert.equal(expUpd.json.item.date, '2026-12-28');
+
+    const expBadUpd = await apiReq('PUT', `/api/expenses/${expId}`, { amount: 0 }, auth);
+    assert.equal(expBadUpd.status, 400);
+
+    const expDel = await apiReq('DELETE', `/api/expenses/${expId}`, {}, auth);
+    assert.equal(expDel.status, 200);
+
+    const expDelAgain = await apiReq('DELETE', `/api/expenses/${expId}`, {}, auth);
+    assert.equal(expDelAgain.status, 404);
+
+    // Cash Expense Management endpoints (separate table: Incoming & Outgoing, Cash/Cheque/GPay)
+    const cashBadSrc = await apiReq('POST', '/api/cash-expenses', { entryType: 'Incoming', personName: 'Akshay', paymentType: 'Cash', amount: 500 }, auth);
+    assert.equal(cashBadSrc.status, 400);
+    const cashBadReason = await apiReq('POST', '/api/cash-expenses', { entryType: 'Outgoing', personName: 'Akshay', paymentType: 'Cash', amount: 500 }, auth);
+    assert.equal(cashBadReason.status, 400);
+    const cashBadMode = await apiReq('POST', '/api/cash-expenses', { entryType: 'Outgoing', personName: 'Akshay', reason: 'Fuel', paymentType: 'Bitcoin', amount: 500 }, auth);
+    assert.equal(cashBadMode.status, 400);
+
+    const cashIn = await apiReq('POST', '/api/cash-expenses', {
+      entryType: 'Incoming',
+      sourceName: 'GIFT City HVAC Tower',
+      personName: 'Akshay Barot',
+      paymentType: 'GPay',
+      amount: 15000.5
+    }, auth);
+    assert.equal(cashIn.status, 200);
+    assert.equal(cashIn.json.item.entryType, 'Incoming');
+    assert.equal(cashIn.json.item.paymentType, 'GPay');
+    assert.equal(cashIn.json.item.amount, 15000.5);
+
+    const cashOut = await apiReq('POST', '/api/cash-expenses', {
+      entryType: 'Outgoing',
+      personName: 'Ramesh',
+      reason: 'Site petrol & helper bata',
+      paymentType: 'check',
+      amount: 450.25
+    }, auth);
+    assert.equal(cashOut.status, 200);
+    assert.equal(cashOut.json.item.paymentType, 'Cheque');
+    assert.equal(cashOut.json.item.amount, 450.25);
+
+    const cashUpd = await apiReq('PUT', `/api/cash-expenses/${cashOut.json.item.id}`, {
+      paymentType: 'Cash',
+      amount: 525.75,
+      reason: 'Updated site fuel'
+    }, auth);
+    assert.equal(cashUpd.status, 200);
+    assert.equal(cashUpd.json.item.paymentType, 'Cash');
+    assert.equal(cashUpd.json.item.amount, 525.75);
+
+    const cashBoot = await apiReq('GET', '/api/bootstrap', undefined, auth);
+    assert.ok(cashBoot.json.cashExpenses.some((x) => x.id === cashIn.json.item.id));
+    assert.ok(cashBoot.json.cashExpenses.some((x) => x.id === cashOut.json.item.id));
+    assert.ok(!cashBoot.json.expenses.some((x) => x.id === cashIn.json.item.id || x.id === cashOut.json.item.id));
+
+    const cashDel1 = await apiReq('DELETE', `/api/cash-expenses/${cashIn.json.item.id}`, {}, auth);
+    assert.equal(cashDel1.status, 200);
+    const cashDel2 = await apiReq('DELETE', `/api/cash-expenses/${cashOut.json.item.id}`, {}, auth);
+    assert.equal(cashDel2.status, 200);
+    const cashDelAgain = await apiReq('DELETE', `/api/cash-expenses/${cashOut.json.item.id}`, {}, auth);
+    assert.equal(cashDelAgain.status, 404);
+
     const negDc = await apiReq('POST', '/api/dispatches', { jobId, dispatchQty: -1, transporter: 'T' }, auth);
     assert.equal(negDc.status, 400);
 

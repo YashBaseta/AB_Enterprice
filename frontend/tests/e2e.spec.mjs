@@ -902,6 +902,45 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await page.locator(`tr:has-text("Manual Vendor ${suffix}") button:has-text("PO PDF")`).click();
     await expect(page.locator('.print-doc')).toContainText(`Flare Nut Extra ${suffix}`);
     expect(await page.locator('.print-doc').innerText()).not.toMatch(/Unit Price|Subtotal|Grand Total|₹/i);
+
+    // Official Cloud API "Send PO via WhatsApp" flow (intercepted in E2E; ZERO wa.me redirects)
+    await page.evaluate(() => {
+      window.__qaOpenedUrls = [];
+    });
+    await page.route('**/api/whatsapp/send-po', async (route) => {
+      const reqBody = JSON.parse(route.request().postData() || '{}');
+      expect(reqBody.vendorPhone).toBe('919876543210');
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          duplicatePrevented: false,
+          message: {
+            id: 'WA-E2E-1',
+            poId: reqBody.poId,
+            poType: 'procurement',
+            poNumber: 'PO-E2E',
+            documentFilename: 'PO-E2E.pdf',
+            recipientPhone: reqBody.vendorPhone,
+            templateName: 'purchase_order_dispatch',
+            metaMessageId: 'wamid.E2E_CLOUD_TEST_001',
+            messageStatus: 'Submitted',
+            sentAt: new Date().toISOString()
+          }
+        })
+      });
+    });
+    await page.click('.modal-footer button:has-text("Send PO via WhatsApp")');
+    await expect(page.locator('#send-po-whatsapp-form')).toBeVisible();
+    await page.fill('#send-po-whatsapp-form input[type="tel"]', '9876543210');
+    await page.click('button[form="send-po-whatsapp-form"]');
+    await expect(page.locator('#send-po-whatsapp-form')).toContainText('wamid.E2E_CLOUD_TEST_001');
+    await expect(page.locator('#send-po-whatsapp-form')).toContainText('Submitted');
+    const waOpenedUrls = await page.evaluate(() => window.__qaOpenedUrls || []);
+    expect(waOpenedUrls.some((u) => String(u).includes('wa.me'))).toBe(false);
+    await page.unroute('**/api/whatsapp/send-po');
+    await page.click('.modal:has(#send-po-whatsapp-form) .modal-header button[aria-label="Close"]');
     await page.click('.modal-header button[aria-label="Close"]');
 
     expect(pageErrors).toEqual([]);

@@ -1,10 +1,16 @@
 import { COMPANY_INFO, formatDate, formatINR, formatINRDecimal } from './formatters';
 
-function formatWhatsAppNumber(phone) {
-  const digits = String(phone ?? '').replace(/\D/g, '');
-  if (!digits) return '';
+/** Normalize phone to international digits with default 91 country code when 10 digits. */
+export function normalizeWhatsappNumber(phone) {
+  const raw = String(phone ?? '').trim();
+  if (!raw || /[a-zA-Z]/.test(raw)) return '';
+  let digits = raw.replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
   if (digits.length === 10) return `91${digits}`;
-  return digits;
+  if (digits.length >= 10 && digits.length <= 15 && !digits.startsWith('0')) return digits;
+  return '';
 }
 
 function truncateForMailto(text, maxChars = 1450) {
@@ -87,6 +93,52 @@ export async function downloadActivePrintPdf(fileNameBase) {
   return filename;
 }
 
+/** Capture active printable modal document into a base64-encoded PDF for WhatsApp Cloud API media upload. */
+export async function captureActivePrintPdfBase64(fileNameBase) {
+  const el = document.querySelector('.modal-backdrop-printable .print-doc');
+  if (!el) {
+    throw new Error('Document preview must be open to generate the PDF attachment.');
+  }
+  const [{ jsPDF }, { default: html2canvas }] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas')
+  ]);
+
+  const canvas = await html2canvas(el, {
+    scale: 2,
+    useCORS: true,
+    backgroundColor: '#ffffff',
+    logging: false
+  });
+
+  const imgData = canvas.toDataURL('image/png');
+  const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 10;
+  const usableWidth = pageWidth - margin * 2;
+  const usableHeight = pageHeight - margin * 2;
+  const imgHeight = (canvas.height * usableWidth) / canvas.width;
+
+  let heightLeft = imgHeight;
+  let position = margin;
+
+  pdf.addImage(imgData, 'PNG', margin, position, usableWidth, imgHeight);
+  heightLeft -= usableHeight;
+
+  while (heightLeft > 0) {
+    position = heightLeft - imgHeight + margin;
+    pdf.addPage();
+    pdf.addImage(imgData, 'PNG', margin, position, usableWidth, imgHeight);
+    heightLeft -= usableHeight;
+  }
+
+  const filename = `${sanitizeFilename(fileNameBase)}.pdf`;
+  const dataUri = pdf.output('datauristring');
+  const pdfBase64 = String(dataUri).split(',')[1] || '';
+  return { filename, pdfBase64 };
+}
+
 export async function openEmailShare({ to = '', subject = '', body = '', fileName = '', onNotify }) {
   let savedName = null;
   try {
@@ -110,25 +162,6 @@ export async function openEmailShare({ to = '', subject = '', body = '', fileNam
       : 'Opened email client. Use "Print / Save PDF" to attach a PDF copy.',
     'info'
   );
-}
-
-export async function openWhatsAppShare({ phone = '', text = '', fileName = '', onNotify }) {
-  const waNum = formatWhatsAppNumber(phone);
-  const base = waNum ? `https://wa.me/${waNum}` : 'https://wa.me/';
-  // Open synchronously to avoid popup blockers before async canvas/PDF work.
-  window.open(`${base}?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
-
-  try {
-    const savedName = await downloadActivePrintPdf(fileName);
-    if (savedName) {
-      onNotify?.(
-        `Downloaded ${savedName} and opened WhatsApp — attach the PDF file in the chat.`,
-        'info'
-      );
-    }
-  } catch (err) {
-    console.error('PDF generation failed:', err);
-  }
 }
 
 function formatPartyLines(label, party = {}) {

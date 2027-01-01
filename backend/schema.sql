@@ -17,11 +17,13 @@ CREATE TABLE IF NOT EXISTS users (
   shift TEXT DEFAULT 'General',
   status TEXT DEFAULT 'Active',
   password_hash TEXT NOT NULL DEFAULT '',
-  password_hint TEXT DEFAULT ''
+  password_hint TEXT DEFAULT '',
+  tenant_id TEXT NOT NULL DEFAULT 'tenant-ab-enterprise'
 );
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'tenant-ab-enterprise';
 ALTER TABLE users ALTER COLUMN password_hint SET DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower
   ON users (LOWER(username))
@@ -642,3 +644,75 @@ ALTER TABLE eway_bills ADD COLUMN IF NOT EXISTS valid_from TEXT DEFAULT '';
 ALTER TABLE eway_bills ADD COLUMN IF NOT EXISTS portal TEXT DEFAULT '1';
 ALTER TABLE eway_bills ADD COLUMN IF NOT EXISTS transaction_type TEXT DEFAULT 'Bill To - Ship To';
 ALTER TABLE eway_bills ADD COLUMN IF NOT EXISTS hsn_override TEXT DEFAULT '';
+
+-- Multi-tenant WhatsApp Cloud API configuration & Purchase Order delivery tracking
+CREATE TABLE IF NOT EXISTS whatsapp_tenants (
+  id TEXT PRIMARY KEY,
+  tenant_key TEXT UNIQUE NOT NULL,
+  business_name TEXT NOT NULL,
+  phone_number_id TEXT DEFAULT '',
+  business_account_id TEXT DEFAULT '',
+  access_token_enc TEXT DEFAULT '',
+  app_secret_enc TEXT DEFAULT '',
+  verify_token TEXT DEFAULT '',
+  api_version TEXT NOT NULL DEFAULT 'v22.0',
+  po_template_name TEXT NOT NULL DEFAULT 'purchase_order_dispatch',
+  po_template_language TEXT NOT NULL DEFAULT 'en',
+  doc_template_name TEXT DEFAULT '',
+  doc_template_language TEXT NOT NULL DEFAULT 'en',
+  use_env_credentials BOOLEAN NOT NULL DEFAULT false,
+  embedded_signup_status TEXT NOT NULL DEFAULT 'Not Connected',
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS whatsapp_messages (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL REFERENCES whatsapp_tenants(id) ON DELETE CASCADE,
+  po_id TEXT DEFAULT '',
+  po_type TEXT NOT NULL DEFAULT 'procurement',
+  po_number TEXT DEFAULT '',
+  document_type TEXT NOT NULL DEFAULT 'Purchase Order',
+  document_filename TEXT NOT NULL DEFAULT '',
+  document_sha256 TEXT NOT NULL DEFAULT '',
+  vendor_id TEXT DEFAULT '',
+  vendor_name TEXT DEFAULT '',
+  recipient_phone TEXT NOT NULL,
+  meta_message_id TEXT DEFAULT '',
+  media_id TEXT DEFAULT '',
+  template_name TEXT DEFAULT '',
+  message_mode TEXT NOT NULL DEFAULT 'template',
+  message_status TEXT NOT NULL DEFAULT 'Pending',
+  error_code TEXT DEFAULT '',
+  error_details TEXT DEFAULT '',
+  idempotency_key TEXT DEFAULT '',
+  meta_response JSONB NOT NULL DEFAULT '{}'::jsonb,
+  sent_at TEXT DEFAULT '',
+  delivered_at TEXT DEFAULT '',
+  read_at TEXT DEFAULT '',
+  failed_at TEXT DEFAULT '',
+  created_by TEXT DEFAULT '',
+  created_by_id TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_wa_messages_tenant_po ON whatsapp_messages(tenant_id, po_id);
+CREATE INDEX IF NOT EXISTS idx_wa_messages_meta_id ON whatsapp_messages(meta_message_id);
+CREATE INDEX IF NOT EXISTS idx_wa_messages_phone ON whatsapp_messages(recipient_phone);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wa_messages_idempotency
+  ON whatsapp_messages(tenant_id, idempotency_key)
+  WHERE idempotency_key <> '';
+
+CREATE TABLE IF NOT EXISTS whatsapp_webhook_events (
+  id TEXT PRIMARY KEY,
+  event_hash TEXT UNIQUE NOT NULL,
+  tenant_id TEXT DEFAULT '',
+  phone_number_id TEXT DEFAULT '',
+  meta_message_id TEXT DEFAULT '',
+  event_status TEXT DEFAULT '',
+  event_timestamp TEXT DEFAULT '',
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  received_at TEXT NOT NULL
+);

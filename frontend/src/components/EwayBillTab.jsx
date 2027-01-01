@@ -4,6 +4,7 @@ import { Icon } from './Icons';
 import { Modal } from './Modal';
 import { ComboInput } from './ComboInput';
 import { RowDetailModal, shouldIgnoreRowClick } from './RowDetailModal';
+import { SendDocumentWhatsAppModal } from './SendDocumentWhatsAppModal';
 import {
   COMPANY_INFO,
   formatDate,
@@ -11,7 +12,7 @@ import {
   todayISO
 } from '../utils/formatters';
 import { buildEwayBillItemOptions } from '../utils/savedItemOptions';
-import { buildEwayBillShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
+import { buildEwayBillShare, openEmailShare } from '../utils/shareDocument';
 
 const EWB_STATUSES = ['Active', 'Draft', 'Extended', 'Delivered', 'Cancelled'];
 const EWB_SUBTYPES = ['Supply', 'Job Work', 'SKD/CKD/Lots', 'Recipient Not Known', 'For Own Use', 'Others'];
@@ -191,6 +192,7 @@ export function EwayBillTab({ openSignal }) {
   const [previewEwb, setPreviewEwb] = useState(null);
   const [rowDetail, setRowDetail] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [waDocTarget, setWaDocTarget] = useState(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -987,7 +989,15 @@ export function EwayBillTab({ openSignal }) {
                 className="btn btn-success"
                 onClick={() => {
                   const share = buildEwayBillShare({ ewb: previewEwb, customer: previewCustomer, totals: previewTotals });
-                  openWhatsAppShare({ phone: share.phone, text: share.text, fileName: share.fileName, onNotify: addToast });
+                  setWaDocTarget({
+                    documentType: 'E-Way Bill',
+                    documentNumber: previewEwb.portalEwbNo || previewEwb.ewbNumber,
+                    documentId: previewEwb.id,
+                    recipientName: previewEwb.toName || previewCustomer?.companyName || 'Consignee',
+                    phone: share.phone,
+                    fileName: share.fileName,
+                    caption: share.subject
+                  });
                 }}
               >
                 <Icon name="message" size={15} /> WhatsApp
@@ -1159,6 +1169,7 @@ export function EwayBillTab({ openSignal }) {
         </Modal>
       )}
 
+      <SendDocumentWhatsAppModal target={waDocTarget} onClose={() => setWaDocTarget(null)} />
       <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );

@@ -6,6 +6,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { ComboInput } from '../components/ComboInput';
 import { EwayBillTab } from '../components/EwayBillTab';
 import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
+import { SendDocumentWhatsAppModal } from '../components/SendDocumentWhatsAppModal';
 import { buildBillingItemOptions } from '../utils/savedItemOptions';
 import {
   COMPANY_INFO,
@@ -18,7 +19,7 @@ import {
   numberToIndianWords,
   sanitizePhoneInput
 } from '../utils/formatters';
-import { buildInvoiceShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
+import { buildInvoiceShare, openEmailShare } from '../utils/shareDocument';
 
 export function BillingPage({ launchTab, onClearLaunchTab }) {
   const { computed, customers, jobs, quotations, payments, ewayBills, addCustomer, addInvoice, updateInvoice, recordPayment, addToast } = useErp();
@@ -47,6 +48,7 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
   const [payTarget, setPayTarget] = useState(null);
   const [previewInv, setPreviewInv] = useState(null);
   const [rowDetail, setRowDetail] = useState(null);
+  const [waDocTarget, setWaDocTarget] = useState(null);
   const [saving, setSaving] = useState(false);
   const [showQuickCust, setShowQuickCust] = useState(customers.length === 0);
   const [quickCust, setQuickCust] = useState({
@@ -915,7 +917,15 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
                 className="btn btn-success"
                 onClick={() => {
                   const share = buildInvoiceShare({ inv: previewInv });
-                  openWhatsAppShare({ phone: share.phone, text: share.text, fileName: share.fileName, onNotify: addToast });
+                  setWaDocTarget({
+                    documentType: previewInv.docType === 'Proforma' ? 'Proforma Invoice' : 'Tax Invoice',
+                    documentNumber: previewInv.invoiceNumber,
+                    documentId: previewInv.id,
+                    recipientName: previewInv.customer?.companyName || 'Customer',
+                    phone: share.phone,
+                    fileName: share.fileName,
+                    caption: share.subject
+                  });
                 }}
               >
                 <Icon name="message" size={15} /> WhatsApp
@@ -1112,6 +1122,7 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
         </Modal>
       )}
 
+      <SendDocumentWhatsAppModal target={waDocTarget} onClose={() => setWaDocTarget(null)} />
       <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );

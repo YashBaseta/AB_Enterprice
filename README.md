@@ -62,3 +62,55 @@ A full-stack **React + Vite** frontend and **Node.js + Express + PostgreSQL** ba
   npm test
   ```
 - **Live Sandbox Test GSTIN:** `00AAAAA0000A1ZT` (per `gstinapi.in` documentation).
+
+## Meta WhatsApp Business Cloud API Integration (PO PDF Delivery)
+
+Replaces browser `wa.me` redirects with direct server-side document sending and webhook delivery tracking using the official Meta Graph API.
+
+### 1. Backend Environment Variables (`backend/.env` / Render)
+```env
+WHATSAPP_ACCESS_TOKEN=your_permanent_system_user_token
+WHATSAPP_PHONE_NUMBER_ID=your_meta_phone_number_id
+WHATSAPP_BUSINESS_ACCOUNT_ID=your_waba_id
+WHATSAPP_VERIFY_TOKEN=your_chosen_webhook_verify_token
+META_APP_SECRET=your_meta_app_secret
+WHATSAPP_API_VERSION=v22.0
+WHATSAPP_PO_TEMPLATE_NAME=purchase_order_dispatch
+WHATSAPP_PO_TEMPLATE_LANGUAGE=en
+WHATSAPP_DOC_TEMPLATE_NAME=
+WHATSAPP_DEFAULT_COUNTRY_CODE=91
+DEFAULT_WHATSAPP_TENANT_ID=tenant-ab-enterprise
+WHATSAPP_TENANT_SECRET=optional_32byte_hex_for_multi_tenant_token_encryption
+```
+Never expose these variables in `frontend/` or React env files.
+
+### 2. Meta Developer Dashboard & Webhook Setup
+1. In **Meta Developers → Your App → WhatsApp → API Setup**, collect:
+   - **Phone number ID** → `WHATSAPP_PHONE_NUMBER_ID`
+   - **WhatsApp Business Account ID** → `WHATSAPP_BUSINESS_ACCOUNT_ID`
+2. In **App Settings → Basic**, copy **App Secret** → `META_APP_SECRET` (used for strict `X-Hub-Signature-256` webhook HMAC verification).
+3. In **Business Settings → System Users**, create an Admin System User with `whatsapp_business_messaging` and `whatsapp_business_management` permissions and generate a never-expiring token → `WHATSAPP_ACCESS_TOKEN`.
+4. Under **WhatsApp → Configuration → Webhook**:
+   - **Callback URL:** `https://<your-render-service>.onrender.com/api/webhooks/whatsapp`
+   - **Verify Token:** Exact value matching `WHATSAPP_VERIFY_TOKEN`
+   - **Webhook Fields:** Subscribe to **`messages`**
+
+### 3. Utility PO Template Submission (Meta Business Manager)
+Business-initiated PO dispatches require an approved Utility template with a **PDF Document Header**:
+- **Template Name:** `purchase_order_dispatch` (or match `WHATSAPP_PO_TEMPLATE_NAME`)
+- **Category:** `UTILITY`
+- **Language:** `en` (English)
+- **Header:** `Media → Document` (sample PDF PO)
+- **Body:**
+  ```text
+  Hello {{1}}, please find attached Purchase Order {{2}} from AB ENTERPRISE. Kindly review the material quantities and confirm expected delivery.
+  ```
+  *(Parameters mapped automatically: `{{1}}` = Vendor Name, `{{2}}` = PO Number)*
+
+### 4. Local & Render Deployment Notes
+- **Render Deployment:** Add all `WHATSAPP_*` and `META_APP_SECRET` keys in Render **Environment** tab and redeploy. `GET /api/webhooks/whatsapp` and `POST /api/webhooks/whatsapp` are publicly accessible and verified via `WHATSAPP_VERIFY_TOKEN` and `X-Hub-Signature-256`, while all `/api/whatsapp/*` routes require authenticated user JWT + PO permissions.
+- **Automated Integration Tests (uses isolated PostgreSQL `QA_DATABASE_URL` and injected stub Meta HTTP transport — never sends live messages):**
+  ```bash
+  cd backend
+  npm run test:whatsapp
+  ```

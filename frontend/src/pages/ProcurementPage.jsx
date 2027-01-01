@@ -5,6 +5,8 @@ import { Modal } from '../components/Modal';
 import { ComboInput } from '../components/ComboInput';
 import { BrandLogo } from '../components/BrandLogo';
 import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
+import { SendPoWhatsAppModal } from '../components/SendPoWhatsAppModal';
+import { WhatsappPoHistorySection } from '../components/WhatsappPoHistorySection';
 import {
   COMPANY_INFO,
   formatDate,
@@ -73,6 +75,7 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
     recordProcurementReceipt,
     markProcurementNotificationRead,
     markAllProcurementNotificationsRead,
+    whatsappMessages,
     addToast
   } = useErp();
 
@@ -83,6 +86,7 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
   const [vendorSearch, setVendorSearch] = useState('');
   const [saving, setSaving] = useState(false);
   const [rowDetail, setRowDetail] = useState(null);
+  const [waPoTarget, setWaPoTarget] = useState(null);
 
   // Review Request Modal State
   const [reviewMrId, setReviewMrId] = useState(null);
@@ -912,7 +916,20 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
                       <td className="text-right mono">
                         {po.totalOrderedQty} / <span style={{ color: 'var(--emerald)' }}>{po.totalReceivedQty}</span> / {po.totalPendingQty}
                       </td>
-                      <td><span className={`badge ${getStatusBadgeClass(po.status)}`}>{po.status}</span></td>
+                      <td>
+                        <span className={`badge ${getStatusBadgeClass(po.status)}`}>{po.status}</span>
+                        {(() => {
+                          const latestWa = (whatsappMessages || []).find((m) => m.poId === po.id);
+                          if (!latestWa) return null;
+                          return (
+                            <div style={{ marginTop: 4 }}>
+                              <span className={`badge ${getStatusBadgeClass(latestWa.messageStatus)}`} style={{ fontSize: 10 }}>
+                                WA: {latestWa.messageStatus}
+                              </span>
+                            </div>
+                          );
+                        })()}
+                      </td>
                       <td className="text-right">
                         <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                           {po.status === 'Draft' && (
@@ -923,6 +940,22 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
                           <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPreviewPoId(po.id)}>
                             PO PDF
                           </button>
+                          {po.status !== 'Cancelled' && (
+                            <button
+                              type="button"
+                              className="btn btn-success btn-sm"
+                              onClick={() =>
+                                setWaPoTarget({
+                                  po,
+                                  poType: 'procurement',
+                                  vendorName: po.vendorCompany || po.vendorName,
+                                  defaultPhone: po.vendorPhone || ''
+                                })
+                              }
+                            >
+                              <Icon name="message" size={13} /> Send PO via WhatsApp
+                            </button>
+                          )}
                           {po.status === 'Draft' && (
                             <button type="button" className="btn btn-primary btn-sm" onClick={() => openSendPoModal(po)}>
                               Send PO
@@ -1867,6 +1900,22 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
                 >
                   <Icon name="printer" size={16} /> Print / Save PDF
                 </button>
+                {previewPo.status !== 'Cancelled' && (
+                  <button
+                    type="button"
+                    className="btn btn-success"
+                    onClick={() =>
+                      setWaPoTarget({
+                        po: previewPo,
+                        poType: 'procurement',
+                        vendorName: previewPo.vendorCompany || previewPo.vendorName,
+                        defaultPhone: previewPo.vendorPhone || ''
+                      })
+                    }
+                  >
+                    <Icon name="message" size={16} /> Send PO via WhatsApp
+                  </button>
+                )}
                 {previewPo.status === 'Draft' && (
                   <button
                     type="button"
@@ -1994,6 +2043,17 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
               </div>
             </div>
           </div>
+          <WhatsappPoHistorySection
+            poId={previewPo.id}
+            onOpenSendModal={() =>
+              setWaPoTarget({
+                po: previewPo,
+                poType: 'procurement',
+                vendorName: previewPo.vendorCompany || previewPo.vendorName,
+                defaultPhone: previewPo.vendorPhone || ''
+              })
+            }
+          />
         </Modal>
       )}
 
@@ -2269,6 +2329,15 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
         </Modal>
       )}
 
+      {waPoTarget && (
+        <SendPoWhatsAppModal
+          po={waPoTarget.po}
+          poType={waPoTarget.poType}
+          vendorName={waPoTarget.vendorName}
+          defaultPhone={waPoTarget.defaultPhone}
+          onClose={() => setWaPoTarget(null)}
+        />
+      )}
       <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );

@@ -7,9 +7,6 @@ import { ComboInput } from '../components/ComboInput';
 import { GstLookupField } from '../components/GstLookupField';
 import { GstComparisonModal } from '../components/GstComparisonModal';
 import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
-import { SendPoWhatsAppModal } from '../components/SendPoWhatsAppModal';
-import { SendDocumentWhatsAppModal } from '../components/SendDocumentWhatsAppModal';
-import { WhatsappPoHistorySection } from '../components/WhatsappPoHistorySection';
 import {
   COMPANY_INFO,
   computeGstSplit,
@@ -21,7 +18,7 @@ import {
   sanitizePhoneInput,
   todayISO
 } from '../utils/formatters';
-import { buildPurchaseOrderShare, buildSupplierInvoiceShare, openEmailShare } from '../utils/shareDocument';
+import { buildPurchaseOrderShare, buildSupplierInvoiceShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
 import { buildSupplierInvoiceItemOptions, buildSupplierPoItemOptions } from '../utils/savedItemOptions';
 
 export function SuppliersPage() {
@@ -41,7 +38,6 @@ export function SuppliersPage() {
     updateSupplierInvoice,
     updateSupplierInvoiceStatus,
     deleteSupplierInvoice,
-    whatsappMessages,
     addToast
   } = useErp();
 
@@ -53,8 +49,6 @@ export function SuppliersPage() {
   const [editingPoId, setEditingPoId] = useState(null);
   const [useManualSupplier, setUseManualSupplier] = useState(false);
   const [previewPo, setPreviewPo] = useState(null);
-  const [waPoTarget, setWaPoTarget] = useState(null);
-  const [waDocTarget, setWaDocTarget] = useState(null);
   const [rowDetail, setRowDetail] = useState(null);
   const [payModal, setPayModal] = useState(null);
   const [payAmount, setPayAmount] = useState(10000);
@@ -662,22 +656,9 @@ export function SuppliersPage() {
                     </td>
                     <td className="text-right mono">{totalQty}</td>
                     <td className="text-right mono">{formatINR(totalVal)}</td>
-                    <td>
-                      <span className={`badge ${getStatusBadgeClass(po.status)}`}>{po.status}</span>
-                      {(() => {
-                        const latestWa = (whatsappMessages || []).find((m) => m.poId === po.id);
-                        if (!latestWa) return null;
-                        return (
-                          <div style={{ marginTop: 4 }}>
-                            <span className={`badge ${getStatusBadgeClass(latestWa.messageStatus)}`} style={{ fontSize: 10 }}>
-                              WA: {latestWa.messageStatus}
-                            </span>
-                          </div>
-                        );
-                      })()}
-                    </td>
+                    <td><span className={`badge ${getStatusBadgeClass(po.status)}`}>{po.status}</span></td>
                     <td className="text-right">
-                      <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      <div style={{ display: 'inline-flex', gap: 6 }}>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
@@ -691,20 +672,6 @@ export function SuppliersPage() {
                           onClick={() => setPreviewPo(po)}
                         >
                           PDF
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-success btn-sm"
-                          onClick={() =>
-                            setWaPoTarget({
-                              po,
-                              poType: 'supplier',
-                              vendorName: sup?.name || po.supplierName || po.supplierId || 'Supplier',
-                              defaultPhone: sup?.phone || ''
-                            })
-                          }
-                        >
-                          <Icon name="message" size={13} /> Send PO via WhatsApp
                         </button>
                         {po.status === 'Ordered' && (
                           <button
@@ -1322,15 +1289,11 @@ export function SuppliersPage() {
                 className="btn btn-success"
                 onClick={() => {
                   const sup = suppliers.find((s) => s.id === previewPo.supplierId);
-                  setWaPoTarget({
-                    po: previewPo,
-                    poType: 'supplier',
-                    vendorName: sup?.name || previewPo.supplierName || previewPo.supplierId || 'Supplier',
-                    defaultPhone: sup?.phone || ''
-                  });
+                  const share = buildPurchaseOrderShare({ po: previewPo, supplier: sup });
+                  openWhatsAppShare({ phone: share.phone, text: share.text, fileName: share.fileName, onNotify: addToast });
                 }}
               >
-                <Icon name="message" size={15} /> Send PO via WhatsApp
+                <Icon name="message" size={15} /> WhatsApp
               </button>
               <button type="button" className="btn btn-primary" onClick={() => window.print()}>
                 <Icon name="printer" size={15} /> Print / Save PDF
@@ -1350,7 +1313,6 @@ export function SuppliersPage() {
               0
             );
             return (
-              <>
               <div className="print-doc print-area">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #0f172a', paddingBottom: 10 }}>
                   <BrandLogo variant="print" />
@@ -1424,18 +1386,6 @@ export function SuppliersPage() {
                   </div>
                 </div>
               </div>
-              <WhatsappPoHistorySection
-                poId={previewPo.id}
-                onOpenSendModal={() =>
-                  setWaPoTarget({
-                    po: previewPo,
-                    poType: 'supplier',
-                    vendorName: sup?.name || previewPo.supplierName || previewPo.supplierId || 'Supplier',
-                    defaultPhone: sup?.phone || ''
-                  })
-                }
-              />
-            </>
             );
           })()}
         </Modal>
@@ -1833,15 +1783,7 @@ export function SuppliersPage() {
                   const sup = suppliers.find((s) => s.id === previewSupInv.supplierId);
                   const totals = computeSupInvTotals(previewSupInv);
                   const share = buildSupplierInvoiceShare({ inv: previewSupInv, supplier: sup, totals });
-                  setWaDocTarget({
-                    documentType: 'Supplier Invoice',
-                    documentNumber: previewSupInv.invoiceNumber,
-                    documentId: previewSupInv.id,
-                    recipientName: sup?.name || previewSupInv.supplierName || 'Supplier',
-                    phone: share.phone,
-                    fileName: share.fileName,
-                    caption: share.subject
-                  });
+                  openWhatsAppShare({ phone: share.phone, text: share.text, fileName: share.fileName, onNotify: addToast });
                 }}
               >
                 <Icon name="message" size={15} /> WhatsApp
@@ -2027,16 +1969,6 @@ export function SuppliersPage() {
         </Modal>
       )}
 
-      {waPoTarget && (
-        <SendPoWhatsAppModal
-          po={waPoTarget.po}
-          poType={waPoTarget.poType}
-          vendorName={waPoTarget.vendorName}
-          defaultPhone={waPoTarget.defaultPhone}
-          onClose={() => setWaPoTarget(null)}
-        />
-      )}
-      <SendDocumentWhatsAppModal target={waDocTarget} onClose={() => setWaDocTarget(null)} />
       <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );

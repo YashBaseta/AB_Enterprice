@@ -5,7 +5,6 @@ const { Pool } = require('pg');
 
 const DEFAULT_ADMIN_USERNAME = process.env.ADMIN_USER_ID || 'AB_Enterprise';
 const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Ab@enterprise#123';
-const DEFAULT_TENANT_ID = process.env.DEFAULT_WHATSAPP_TENANT_ID || 'tenant-ab-enterprise';
 const TOKEN_TTL_MS = Number(process.env.AUTH_TOKEN_TTL_HOURS || 24) * 60 * 60 * 1000;
 
 function getAuthSecret() {
@@ -176,8 +175,8 @@ async function initDatabase() {
   const userRes = await pool.query('SELECT COUNT(*)::int AS cnt FROM users');
   if (userRes.rows[0].cnt === 0) {
     await pool.query(
-      `INSERT INTO users (id, username, name, email, role_id, phone, shift, status, password_hash, password_hint, tenant_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '', $10)`,
+      `INSERT INTO users (id, username, name, email, role_id, phone, shift, status, password_hash, password_hint)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '')`,
       [
         'USR-01',
         DEFAULT_ADMIN_USERNAME,
@@ -187,18 +186,14 @@ async function initDatabase() {
         '7817878915',
         'General',
         'Active',
-        hashPassword(DEFAULT_ADMIN_PASSWORD),
-        DEFAULT_TENANT_ID
+        hashPassword(DEFAULT_ADMIN_PASSWORD)
       ]
     );
   } else {
     const existingUsers = await pool.query(
-      'SELECT id, username, email, password_hash, password_hint, tenant_id FROM users'
+      'SELECT id, username, email, password_hash, password_hint FROM users'
     );
     for (const u of existingUsers.rows) {
-      if (!u.tenant_id) {
-        await pool.query('UPDATE users SET tenant_id = $1 WHERE id = $2', [DEFAULT_TENANT_ID, u.id]);
-      }
       if (u.id === 'USR-01') {
         const needsAdminUpgrade =
           !u.username ||
@@ -225,25 +220,6 @@ async function initDatabase() {
       }
     }
   }
-
-  const nowIso = new Date().toISOString();
-  await pool.query(
-    `INSERT INTO whatsapp_tenants (
-       id, tenant_key, business_name, api_version, po_template_name, po_template_language,
-       use_env_credentials, embedded_signup_status, is_active, created_at, updated_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, true, $7, true, $8, $8)
-     ON CONFLICT (id) DO NOTHING`,
-    [
-      DEFAULT_TENANT_ID,
-      'ab-enterprise',
-      'AB ENTERPRISE',
-      process.env.WHATSAPP_API_VERSION || 'v22.0',
-      process.env.WHATSAPP_PO_TEMPLATE_NAME || 'purchase_order_dispatch',
-      process.env.WHATSAPP_PO_TEMPLATE_LANGUAGE || 'en',
-      process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID ? 'Env Configured' : 'Pending Meta Env',
-      nowIso
-    ]
-  );
 }
 
 module.exports = {
@@ -251,7 +227,6 @@ module.exports = {
   initDatabase,
   checkDatabase,
   DEFAULT_ROLES,
-  DEFAULT_TENANT_ID,
   hashPassword,
   verifyPassword,
   createAuthToken,

@@ -213,8 +213,6 @@ export function ErpProvider({ children }) {
   const [procurementNotifications, setProcurementNotifications] = useState(
     savedLocal?.procurementNotifications || INITIAL_PROCUREMENT_NOTIFICATIONS
   );
-  const [whatsappConfig, setWhatsappConfig] = useState(null);
-  const [whatsappMessages, setWhatsappMessages] = useState([]);
   const [auditLogs, setAuditLogs] = useState(savedLocal?.auditLogs || INITIAL_AUDIT_LOGS);
   const [toasts, setToasts] = useState([]);
 
@@ -262,8 +260,6 @@ export function ErpProvider({ children }) {
     setProcurementOrders(data.procurementOrders || []);
     setMaterialReceipts(data.materialReceipts || []);
     setProcurementNotifications(data.procurementNotifications || []);
-    setWhatsappConfig(data.whatsappConfig || null);
-    setWhatsappMessages(data.whatsappMessages || []);
     setAuditLogs(data.auditLogs || []);
   }, []);
 
@@ -3049,130 +3045,6 @@ export function ErpProvider({ children }) {
     }
   };
 
-  // ── Official Meta WhatsApp Cloud API Integration ────────────────────────────
-  const fetchPoWhatsappHistory = useCallback(
-    async (poId) => {
-      if (!backendConnected || !poId) return [];
-      try {
-        const res = await api.get(`/whatsapp/po/${encodeURIComponent(poId)}/history`);
-        const rows = Array.isArray(res?.history) ? res.history : [];
-        setWhatsappMessages((prev) => {
-          const withoutThisPo = prev.filter((m) => m.poId !== poId);
-          return [...rows, ...withoutThisPo];
-        });
-        return rows;
-      } catch {
-        return [];
-      }
-    },
-    [backendConnected]
-  );
-
-  const refreshWhatsappMessageStatus = useCallback(
-    async (messageId) => {
-      if (!backendConnected || !messageId) return null;
-      try {
-        const res = await api.get(`/whatsapp/message-status/${encodeURIComponent(messageId)}`);
-        if (res?.message) {
-          setWhatsappMessages((prev) => upsertById(prev, res.message, true));
-          return res.message;
-        }
-        return null;
-      } catch (e) {
-        addToast(e?.message || 'Could not refresh WhatsApp message status', 'warning');
-        return null;
-      }
-    },
-    [backendConnected, addToast]
-  );
-
-  const sendPoViaWhatsapp = async (payload) => {
-    if (!backendConnected) {
-      return { ok: false, error: 'Backend server must be connected to dispatch WhatsApp POs.' };
-    }
-    try {
-      const res = await api.post('/whatsapp/send-po', payload, 35000);
-      if (res?.message) {
-        setWhatsappMessages((prev) => upsertById(prev, res.message, true));
-      }
-      await refreshFromBackend({ silent: true });
-      return {
-        ok: true,
-        duplicatePrevented: Boolean(res?.duplicatePrevented),
-        message: res?.message || null
-      };
-    } catch (e) {
-      if (payload?.poId) {
-        await fetchPoWhatsappHistory(payload.poId);
-      }
-      return {
-        ok: false,
-        error: e?.message || 'Failed to send Purchase Order via WhatsApp Cloud API.'
-      };
-    }
-  };
-
-  const sendDocumentViaWhatsapp = async (payload) => {
-    if (!backendConnected) {
-      return { ok: false, error: 'Backend server must be connected to dispatch WhatsApp documents.' };
-    }
-    try {
-      const res = await api.post('/whatsapp/send-document', payload, 40000);
-      if (res?.message) {
-        setWhatsappMessages((prev) => upsertById(prev, res.message, true));
-      }
-      return {
-        ok: true,
-        duplicatePrevented: Boolean(res?.duplicatePrevented),
-        message: res?.message || null
-      };
-    } catch (e) {
-      return {
-        ok: false,
-        error: e?.message || 'Failed to send document via WhatsApp Cloud API.'
-      };
-    }
-  };
-
-  const downloadBackendPoPdf = async (
-    poId,
-    poType = 'auto',
-    filename = 'Purchase-Order.pdf',
-    download = false
-  ) => {
-    try {
-      const token = getAuthToken();
-      const res = await fetch(
-        `${api.baseUrl}/whatsapp/po-pdf/${encodeURIComponent(poId)}?poType=${encodeURIComponent(poType)}${download ? '&download=1' : ''}`,
-        {
-          headers: token ? { Authorization: `Bearer ${token}` } : {}
-        }
-      );
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || `Failed to load PO PDF (${res.status})`);
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      if (download) {
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-      } else {
-        window.open(url, '_blank', 'noopener,noreferrer');
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
-      }
-      return true;
-    } catch (e) {
-      addToast(e?.message || 'Could not retrieve Purchase Order PDF.', 'error');
-      return false;
-    }
-  };
-
   // Live computed metrics & notifications
   const computed = useMemo(() => {
     const invoiceDetails = invoices.map((inv) => {
@@ -3451,13 +3323,6 @@ export function ErpProvider({ children }) {
         recordProcurementReceipt,
         markProcurementNotificationRead,
         markAllProcurementNotificationsRead,
-        whatsappConfig,
-        whatsappMessages,
-        fetchPoWhatsappHistory,
-        refreshWhatsappMessageStatus,
-        sendPoViaWhatsapp,
-        sendDocumentViaWhatsapp,
-        downloadBackendPoPdf,
         auditLogs,
         toasts,
         addToast,

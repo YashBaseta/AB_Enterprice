@@ -296,7 +296,7 @@ export const PROCUREMENT_UOMS = ['Nos', 'Meters', 'Feet', 'Kg', 'Sets', 'Boxes',
 
 export function getStatusBadgeClass(status) {
   const s = (status || '').toLowerCase();
-  if (['completed', 'dispatched', 'paid', 'passed', 'approved', 'received', 'fully received', 'active', 'running', 'read', 'delivered'].includes(s)) {
+  if (['completed', 'dispatched', 'paid', 'passed', 'approved', 'received', 'fully received', 'active', 'running'].includes(s)) {
     return 'badge-emerald';
   }
   if (['work in progress', 'sent', 'sent to vendor', 'acknowledged', 'partial', 'partially approved', 'partially ordered', 'partially received', 'converted', 'ordered', 'po generated', 'scheduled', 'proforma', 'tax invoice'].includes(s)) {
@@ -305,7 +305,7 @@ export function getStatusBadgeClass(status) {
   if (['testing & commissioning', 'po received', 'conditional', 'pm due', 'maintenance', 'pending', 'pending admin review', 'under review'].includes(s)) {
     return 'badge-amber';
   }
-  if (['material pending', 'quotation', 'enquiry', 'site survey', 'draft', 'idle', 'submitted'].includes(s)) {
+  if (['material pending', 'quotation', 'enquiry', 'site survey', 'draft', 'idle'].includes(s)) {
     return 'badge-blue';
   }
   if (['overdue', 'failed', 'breakdown', 'breakdown call', 'rejected', 'cancelled', 'urgent', 'inactive', 'expired'].includes(s)) {

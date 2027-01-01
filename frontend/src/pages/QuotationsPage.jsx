@@ -6,7 +6,6 @@ import { BrandLogo } from '../components/BrandLogo';
 import { ComboInput } from '../components/ComboInput';
 import { ExcelQuoteModal } from '../components/ExcelQuoteModal';
 import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
-import { SendDocumentWhatsAppModal } from '../components/SendDocumentWhatsAppModal';
 import {
   COMPANY_INFO,
   computeGstSplit,
@@ -18,7 +17,7 @@ import {
   mapBoqItemsToInvoiceItems,
   sanitizePhoneInput
 } from '../utils/formatters';
-import { buildQuotationShare, openEmailShare } from '../utils/shareDocument';
+import { buildQuotationShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
 import { buildQuotationItemOptions } from '../utils/savedItemOptions';
 
 const TRADING_BUSINESS_LINE = 'HVAC & Material Trading';
@@ -64,7 +63,6 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
   const [rowDetail, setRowDetail] = useState(null);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState(null);
-  const [waDocTarget, setWaDocTarget] = useState(null);
 
   const activeCustomers = useMemo(() => customers.filter((c) => c.status === 'Active'), [customers]);
 
@@ -978,15 +976,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
                     totals: calcTotals(previewQtn),
                     groupedSections: groupedPreviewSections
                   });
-                  setWaDocTarget({
-                    documentType: 'Quotation',
-                    documentNumber: previewQtn.quotationNumber,
-                    documentId: previewQtn.id,
-                    recipientName: cust?.companyName || 'Customer',
-                    phone: share.phone,
-                    fileName: share.fileName,
-                    caption: share.subject
-                  });
+                  openWhatsAppShare({ phone: share.phone, text: share.text, fileName: share.fileName, onNotify: addToast });
                 }}
               >
                 <Icon name="message" size={15} /> WhatsApp
@@ -1154,7 +1144,6 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
         </Modal>
       )}
 
-      <SendDocumentWhatsAppModal target={waDocTarget} onClose={() => setWaDocTarget(null)} />
       <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );

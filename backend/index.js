@@ -2,29 +2,17 @@ require('dotenv').config();
 const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
-const {
-  pool,
-  initDatabase,
-  checkDatabase,
-  DEFAULT_TENANT_ID,
-  hashPassword,
-  verifyPassword,
-  createAuthToken,
-  verifyAuthToken
-} = require('./db');
+const { pool, initDatabase, checkDatabase, hashPassword, verifyPassword, createAuthToken, verifyAuthToken } = require('./db');
 const { createGstService } = require('./services/gst/gstService');
 const { createGstRouter } = require('./routes/gstRoutes');
 const { parsePdfDispatchItems } = require('./services/dispatchFileParser');
 const { fetchProcurementBootstrap } = require('./services/procurementService');
 const { createProcurementRouter } = require('./routes/procurementRoutes');
-const { createWhatsappService } = require('./services/whatsapp/whatsappService');
-const { createWhatsappRouter, createWhatsappWebhookRouter } = require('./routes/whatsappRoutes');
 
 const app = express();
 app.disable('x-powered-by');
 const PORT = process.env.PORT || 5000;
 const gstService = createGstService({ pool });
-const whatsappService = createWhatsappService({ pool, writeAudit });
 
 const configuredOrigins = String(process.env.CORS_ORIGIN || '')
   .split(',')
@@ -50,14 +38,7 @@ app.use(
     allowedHeaders: ['Content-Type', 'Authorization']
   })
 );
-app.use(
-  express.json({
-    limit: '25mb',
-    verify: (req, _res, buf) => {
-      req.rawBody = buf;
-    }
-  })
-);
+app.use(express.json({ limit: '10mb' }));
 app.use((err, _req, res, next) => {
   if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
     return res.status(400).json({ error: 'Invalid JSON request payload.' });
@@ -164,8 +145,7 @@ const mapUser = (r) => ({
   roleId: r.role_id,
   phone: r.phone,
   shift: r.shift,
-  status: r.status,
-  tenantId: r.tenant_id || DEFAULT_TENANT_ID
+  status: r.status
 });
 
 const mapCustomer = (r) => ({
@@ -541,7 +521,7 @@ async function fetchBootstrapData(auth = null, client = pool) {
   const { rows } = await client.query(`
     SELECT
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT id, name, description, permissions FROM roles ORDER BY id) t) AS roles,
-      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT id, username, name, email, role_id, phone, shift, status, tenant_id FROM users ORDER BY id) t) AS users,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT id, username, name, email, role_id, phone, shift, status FROM users ORDER BY id) t) AS users,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM customers ORDER BY created_at DESC, id DESC) t) AS customers,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM suppliers ORDER BY id) t) AS suppliers,
       (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM amc_contracts ORDER BY id DESC) t) AS amc_contracts,
@@ -583,13 +563,6 @@ async function fetchBootstrapData(auth = null, client = pool) {
   });
 
   const procurementData = await fetchProcurementBootstrap(client, auth);
-  const canViewWhatsapp = hasAny('procurement', 'suppliers', 'quotations', 'jobs', 'machines', 'dispatch', 'billing');
-  const whatsappConfig = canViewWhatsapp
-    ? await whatsappService.getPublicConfig(auth).catch(() => null)
-    : null;
-  const whatsappMessages = canViewWhatsapp
-    ? await whatsappService.listRecentMessages(client, auth).catch(() => [])
-    : [];
 
   return {
     roles: d.roles || [],
@@ -655,9 +628,7 @@ async function fetchBootstrapData(auth = null, client = pool) {
       ? (d.eway_bills || []).map(mapEwayBill)
       : [],
     auditLogs: hasAny('dashboard', 'users') ? (d.audit_logs || []) : [],
-    ...procurementData,
-    whatsappConfig,
-    whatsappMessages
+    ...procurementData
   };
 }
 
@@ -775,7 +746,7 @@ async function requireAuth(req, res, next) {
   }
   try {
     const { rows } = await pool.query(
-      `SELECT u.id, u.username, u.name, u.email, u.role_id, u.phone, u.shift, u.status, u.tenant_id,
+      `SELECT u.id, u.username, u.name, u.email, u.role_id, u.phone, u.shift, u.status,
               r.name AS role_name, r.permissions AS role_permissions
        FROM users u
        LEFT JOIN roles r ON r.id = u.role_id
@@ -825,12 +796,8 @@ function requireAnyModule(modules = []) {
   };
 }
 
-// Public Meta WhatsApp Cloud API Webhook (verified by token challenge / X-Hub-Signature-256)
-app.use('/api/webhooks', createWhatsappWebhookRouter(whatsappService));
-
 app.use('/api', requireAuth);
 app.use('/api/gst', requireAnyModule(['customers', 'suppliers']), createGstRouter(gstService));
-app.use('/api/whatsapp', createWhatsappRouter(whatsappService, { requireAnyModule, requireOwner }));
 app.use(
   '/api',
   createProcurementRouter({
@@ -3234,37 +3201,32 @@ function scheduleInitRetry(attempt = 1) {
   initRetryTimer.unref();
 }
 
-let server = null;
-
-function startServer(listenPort = PORT) {
-  server = app.listen(listenPort, () => {
-    console.log(`AB ENTERPRISE HVAC API listening on http://localhost:${listenPort}`);
-    ensureDatabaseReady().then((ok) => {
-      if (!ok) scheduleInitRetry(1);
-    });
-
-    if (KEEP_ALIVE_INTERVAL_MS > 0) {
-      keepAliveTimer = setInterval(async () => {
-        if (shuttingDown) return;
-        if (!dbReady) {
-          await ensureDatabaseReady();
-          return;
-        }
-        const active = await checkDatabase();
-        if (active) {
-          console.log('Database keep-alive check passed');
-        }
-      }, KEEP_ALIVE_INTERVAL_MS);
-      keepAliveTimer.unref();
-    }
+const server = app.listen(PORT, () => {
+  console.log(`AB ENTERPRISE HVAC API listening on http://localhost:${PORT}`);
+  ensureDatabaseReady().then((ok) => {
+    if (!ok) scheduleInitRetry(1);
   });
 
-  server.on('error', (err) => {
-    console.error('HTTP server failed:', err.message);
-    process.exit(1);
-  });
-  return server;
-}
+  if (KEEP_ALIVE_INTERVAL_MS > 0) {
+    keepAliveTimer = setInterval(async () => {
+      if (shuttingDown) return;
+      if (!dbReady) {
+        await ensureDatabaseReady();
+        return;
+      }
+      const active = await checkDatabase();
+      if (active) {
+        console.log('Database keep-alive check passed');
+      }
+    }, KEEP_ALIVE_INTERVAL_MS);
+    keepAliveTimer.unref();
+  }
+});
+
+server.on('error', (err) => {
+  console.error('HTTP server failed:', err.message);
+  process.exit(1);
+});
 
 async function gracefulShutdown(signal) {
   if (shuttingDown) return;
@@ -3272,32 +3234,20 @@ async function gracefulShutdown(signal) {
   console.log(`Received ${signal}; shutting down API and PostgreSQL pool...`);
   if (keepAliveTimer) clearInterval(keepAliveTimer);
   if (initRetryTimer) clearTimeout(initRetryTimer);
-  if (server) {
-    server.close(async () => {
-      try {
-        await pool.end();
-      } catch (err) {
-        console.error('Error closing PostgreSQL pool:', err.message);
-      }
-      process.exit(0);
-    });
-    server.closeIdleConnections?.();
-  }
+  server.close(async () => {
+    try {
+      await pool.end();
+    } catch (err) {
+      console.error('Error closing PostgreSQL pool:', err.message);
+    }
+    process.exit(0);
+  });
+  server.closeIdleConnections?.();
   setTimeout(() => process.exit(0), 10000).unref();
 }
 
-if (require.main === module) {
-  startServer(PORT);
-  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-  process.on('unhandledRejection', (err) => {
-    console.error('Unhandled promise rejection:', err?.message || err);
-  });
-}
-
-module.exports = {
-  app,
-  whatsappService,
-  ensureDatabaseReady,
-  startServer
-};
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled promise rejection:', err?.message || err);
+});

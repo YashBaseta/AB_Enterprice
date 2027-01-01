@@ -5,10 +5,9 @@ import { Modal } from '../components/Modal';
 import { BrandLogo } from '../components/BrandLogo';
 import { ComboInput } from '../components/ComboInput';
 import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
-import { SendDocumentWhatsAppModal } from '../components/SendDocumentWhatsAppModal';
 import { COMPANY_INFO, formatDate, formatINR, formatINRDecimal } from '../utils/formatters';
 import { parseDispatchUploadFile } from '../utils/dispatchImport';
-import { buildChallanShare, openEmailShare } from '../utils/shareDocument';
+import { buildChallanShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
 import { buildDispatchItemOptions } from '../utils/savedItemOptions';
 
 const EMPTY_DC_ITEM = {
@@ -66,7 +65,6 @@ export function DispatchPage() {
   const [deletingDc, setDeletingDc] = useState(false);
   const [previewDc, setPreviewDc] = useState(null);
   const [rowDetail, setRowDetail] = useState(null);
-  const [waDocTarget, setWaDocTarget] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const fileInputRef = useRef(null);
@@ -808,15 +806,7 @@ export function DispatchPage() {
                   const cust = customers.find((c) => c.id === previewDc.customerId);
                   const job = jobs.find((j) => j.id === previewDc.jobId);
                   const share = buildChallanShare({ dc: previewDc, customer: cust, job });
-                  setWaDocTarget({
-                    documentType: 'Delivery Challan',
-                    documentNumber: previewDc.challanNumber,
-                    documentId: previewDc.id,
-                    recipientName: cust?.companyName || previewDc.customerName || 'Customer',
-                    phone: share.phone,
-                    fileName: share.fileName,
-                    caption: share.subject
-                  });
+                  openWhatsAppShare({ phone: share.phone, text: share.text, fileName: share.fileName, onNotify: addToast });
                 }}
               >
                 <Icon name="message" size={15} /> WhatsApp
@@ -944,7 +934,6 @@ export function DispatchPage() {
         </Modal>
       )}
 
-      <SendDocumentWhatsAppModal target={waDocTarget} onClose={() => setWaDocTarget(null)} />
       <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );

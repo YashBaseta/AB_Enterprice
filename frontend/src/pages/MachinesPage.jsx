@@ -15,8 +15,7 @@ import {
 import { ComboInput } from '../components/ComboInput';
 import { BrandLogo } from '../components/BrandLogo';
 import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailModal';
-import { SendDocumentWhatsAppModal } from '../components/SendDocumentWhatsAppModal';
-import { buildServiceInvoiceShare, openEmailShare } from '../utils/shareDocument';
+import { buildServiceInvoiceShare, openEmailShare, openWhatsAppShare } from '../utils/shareDocument';
 import { buildServiceInvoiceItemOptions } from '../utils/savedItemOptions';
 
 const SERVICE_INV_DEFAULTS = {
@@ -73,7 +72,6 @@ export function MachinesPage() {
   const [previewSrvInv, setPreviewSrvInv] = useState(null);
   const [rowDetail, setRowDetail] = useState(null);
   const [pendingDeleteSrvInv, setPendingDeleteSrvInv] = useState(null);
-  const [waDocTarget, setWaDocTarget] = useState(null);
   const [saving, setSaving] = useState(false);
   const [completingSrvId, setCompletingSrvId] = useState(null);
 
@@ -1268,15 +1266,7 @@ export function MachinesPage() {
                 onClick={() => {
                   const cust = customers.find((c) => c.id === previewSrvInv.customerId || c.companyName === previewSrvInv.customerName);
                   const share = buildServiceInvoiceShare({ inv: previewSrvInv, customer: cust });
-                  setWaDocTarget({
-                    documentType: 'Service Invoice',
-                    documentNumber: previewSrvInv.invoiceNumber,
-                    documentId: previewSrvInv.id,
-                    recipientName: cust?.companyName || previewSrvInv.customerName || 'Client',
-                    phone: share.phone,
-                    fileName: share.fileName,
-                    caption: share.subject
-                  });
+                  openWhatsAppShare({ phone: share.phone, text: share.text, fileName: share.fileName, onNotify: addToast });
                 }}
               >
                 <Icon name="message" size={15} /> WhatsApp
@@ -1509,7 +1499,6 @@ export function MachinesPage() {
         </Modal>
       )}
 
-      <SendDocumentWhatsAppModal target={waDocTarget} onClose={() => setWaDocTarget(null)} />
       <RowDetailModal detail={rowDetail} onClose={() => setRowDetail(null)} />
     </div>
   );

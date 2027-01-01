@@ -420,7 +420,9 @@ export function MachinesPage() {
               <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 9, fontSize: 13 }}>
                 <div><strong>Client:</strong> {cust?.companyName || '—'}</div>
                 <div><strong>Equipment:</strong> {c.equipmentType}</div>
-                <div><strong>Capacity:</strong> <span className="mono" style={{ fontSize: 12 }}>{c.capacitySummary}</span></div>
+                {c.capacitySummary ? (
+                  <div><strong>Capacity:</strong> <span className="mono" style={{ fontSize: 12 }}>{c.capacitySummary}</span></div>
+                ) : null}
                 <div><strong>Annual Value:</strong> <span className="mono">{formatINR(c.annualValue)}</span> ({c.frequency})</div>
                 <div><strong>Valid:</strong> {formatDate(c.startDate)} → {formatDate(c.endDate)}</div>
                 <div><strong>Next PM Due:</strong> <span className="mono">{formatDate(c.nextServiceDate)}</span></div>
@@ -1079,7 +1081,7 @@ export function MachinesPage() {
                       />
                       <input
                         type="number"
-                        min="1"
+                        min="0.01"
                         step="any"
                         className="input mono"
                         required

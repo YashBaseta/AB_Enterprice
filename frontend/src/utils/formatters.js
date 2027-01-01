@@ -200,9 +200,21 @@ export function nextCode(prefix, items, field) {
   return `${prefix}${String(maxNum + 1).padStart(3, '0')}`;
 }
 
+export function isSafeAttachmentDataUrl(dataUrl) {
+  const s = String(dataUrl ?? '').trim();
+  if (!s) return false;
+  return /^data:(image\/(png|jpeg|jpg|webp|gif)|application\/(pdf|msword|vnd\.openxmlformats-officedocument\.wordprocessingml\.document));base64,[A-Za-z0-9+/=]+$/i.test(
+    s
+  );
+}
+
 export function downloadCSV(filename, headers, rows) {
   const escape = (cell) => {
-    const str = String(cell ?? '');
+    let str = String(cell ?? '');
+    const isNegativeNumber = typeof cell === 'number' || /^-?\d+(\.\d+)?$/.test(str.trim());
+    if (!isNegativeNumber && /^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
     if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
       return `"${str.replace(/"/g, '""')}"`;
     }

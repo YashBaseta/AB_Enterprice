@@ -266,8 +266,8 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
         <div className="toolbar">
           <input
             className="input"
-            style={{ minWidth: 220, flex: 1 }}
-            placeholder="Search job #, PO #, site location, HVAC scope or client..."
+            style={{ minWidth: 260, flex: '1 1 260px' }}
+            placeholder="Search job #, PO #, site, HVAC scope or client..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -301,17 +301,17 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
         </div>
 
         <div className="table-wrap">
-          <table className="table">
+          <table className="table table-compact">
             <thead>
               <tr>
                 <th>Job # &amp; PO</th>
-                <th>Client, Site &amp; HVAC Scope</th>
-                <th>Vertical / Tonnage</th>
+                <th>Client, Site &amp; Scope</th>
+                <th>Vertical / Spec</th>
                 <th>Progress</th>
-                <th className="text-right">Project Value</th>
-                <th>Target Handover</th>
+                <th className="text-right">Value</th>
+                <th>Handover</th>
                 <th>Status</th>
-                <th className="text-right">Action</th>
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -373,24 +373,24 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                       <div style={{ fontSize: 12.5, fontWeight: 500 }}>{j.businessLine}</div>
                       <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{j.rawMaterialSize || j.materialGrade}</div>
                     </td>
-                    <td style={{ minWidth: 120 }}>
-                      <div className="mono" style={{ fontSize: 11.5, marginBottom: 3 }}>
-                        {j.completedQty}/{j.quantity} units ({pct}%)
+                    <td style={{ minWidth: 104 }}>
+                      <div className="mono nowrap" style={{ fontSize: 11.5, marginBottom: 3 }}>
+                        {j.completedQty}/{j.quantity} ({pct}%)
                       </div>
                       <div className="progress-track">
                         <div className="progress-fill" style={{ width: `${pct}%` }} />
                       </div>
                     </td>
-                    <td className="text-right mono" style={{ fontWeight: 600 }}>
+                    <td className="text-right mono nowrap" style={{ fontWeight: 600 }}>
                       {formatINR(j.quantity * j.ratePerPiece)}
                     </td>
                     <td>
-                      <div className="mono" style={{ color: delayed ? 'var(--rose)' : 'inherit', fontSize: 12.5 }}>
+                      <div className="mono nowrap" style={{ color: delayed ? 'var(--rose)' : 'inherit', fontSize: 12 }}>
                         {formatDate(j.expectedDeliveryDate)}
                       </div>
                       <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>
-                        <span className={`badge ${getStatusBadgeClass(j.priority)}`}>{j.priority}</span>
-                        {delayed && <span className="badge badge-rose">Delayed</span>}
+                        <span className={`badge badge-sm ${getStatusBadgeClass(j.priority)}`}>{j.priority}</span>
+                        {delayed && <span className="badge badge-rose badge-sm">Delayed</span>}
                       </div>
                     </td>
                     <td>
@@ -402,7 +402,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
                       />
                     </td>
                     <td className="text-right">
-                      <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                      <div className="table-actions">
                         <button type="button" className="btn btn-outline-accent btn-sm" onClick={() => openAssignModal(j)}>
                           {j.assignedTechnician ? 'Reassign Tech' : 'Assign Tech'}
                         </button>
@@ -524,7 +524,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
               <label className="form-label">Site Location *</label>
               <input className="input" required value={jobForm.siteLocation} onChange={(e) => setJobForm({ ...jobForm, siteLocation: e.target.value })} placeholder="e.g. GIFT City, Gandhinagar" />
             </div>
-            <div className="form-group" style={{ gridColumn: 'span 2' }}>
+            <div className="form-group span-2">
               <label className="form-label">Project / HVAC Work Title *</label>
               <input className="input" required value={jobForm.partName} onChange={(e) => setJobForm({ ...jobForm, partName: e.target.value })} placeholder="e.g. VRF 20HP + 8 Cassette Units SITC" />
             </div>
@@ -603,7 +603,7 @@ export function JobsPage({ preselectedCustomerId, onClearPreselectedCustomer }) 
               <label className="form-label">Layout / BOQ Attachment</label>
               <input className="input" placeholder="e.g. Site-Layout-RevA.pdf" value={jobForm.attachmentName} onChange={(e) => setJobForm({ ...jobForm, attachmentName: e.target.value })} />
             </div>
-            <div className="form-group" style={{ gridColumn: 'span 2' }}>
+            <div className="form-group span-2">
               <label className="form-label">Site Safety / Scope Exclusions</label>
               <input className="input" value={jobForm.specialInstructions} onChange={(e) => setJobForm({ ...jobForm, specialInstructions: e.target.value })} />
             </div>

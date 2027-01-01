@@ -34,8 +34,16 @@ export function Layout({ onOpenProcurementRequest, children }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [showNotifs, setShowNotifs] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const searchBoxRef = useRef(null);
   const notifBoxRef = useRef(null);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     const handleOutside = (e) => {
@@ -196,6 +204,9 @@ export function Layout({ onOpenProcurementRequest, children }) {
 
   return (
     <div className="app-shell">
+      <a className="skip-link no-print" href="#main-content">
+        Skip to main content
+      </a>
       <div
         className={`sidebar-overlay no-print ${mobileOpen ? 'open' : ''}`}
         onClick={() => setMobileOpen(false)}
@@ -260,7 +271,7 @@ export function Layout({ onOpenProcurementRequest, children }) {
       </aside>
 
       <div className={`main-area ${collapsed ? 'sidebar-collapsed' : ''}`}>
-        <header className="topbar no-print">
+        <header className={`topbar no-print ${scrolled ? 'is-scrolled' : ''}`}>
           <div className="topbar-left">
             <button
               type="button"
@@ -413,7 +424,7 @@ export function Layout({ onOpenProcurementRequest, children }) {
           </div>
         </header>
 
-        <main className="page-content">
+        <main id="main-content" className="page-content">
           {!backendConnected && !backendChecking && (
             <div
               className="no-print"

@@ -239,8 +239,8 @@ export function ExpensesPage() {
       </div>
 
       {tab === 'cash' ? (
-        <div className="kpi-grid">
-          <div className="kpi-card">
+        <div className="kpi-grid-4">
+          <div className="kpi-card" style={{ '--kpi-accent': 'var(--emerald)' }}>
             <span className="kpi-label">Total Cash Incoming ({cashSummary.incomingCount})</span>
             <span className="kpi-value" style={{ color: 'var(--emerald)' }}>{formatExpenseAmt(cashSummary.incoming)}</span>
           </div>
@@ -262,7 +262,7 @@ export function ExpensesPage() {
           </div>
         </div>
       ) : (
-        <div className="kpi-grid">
+        <div className="kpi-grid-4">
           <div className="kpi-card">
             <span className="kpi-label">Total Sales (Taxable)</span>
             <span className="kpi-value">{formatINR(computed.totalSales)}</span>

@@ -1152,7 +1152,7 @@ export function SuppliersPage() {
                       />
                       <input
                         type="number"
-                        min="1"
+                        min="0.01"
                         step="any"
                         className="input mono"
                         required
@@ -1240,7 +1240,7 @@ export function SuppliersPage() {
               <label className="form-label">Outstanding: {formatINR(payModal.outstandingBalance)}</label>
               <input
                 type="number"
-                min="1"
+                min="0.01"
                 max={payModal.outstandingBalance}
                 step="any"
                 required
@@ -1661,7 +1661,7 @@ export function SuppliersPage() {
                     />
                     <input
                       type="number"
-                      min="1"
+                      min="0.01"
                       step="any"
                       required
                       className="input mono"

@@ -7,6 +7,7 @@ import { RowDetailModal, shouldIgnoreRowClick } from '../components/RowDetailMod
 import {
   formatDate,
   getStatusBadgeClass,
+  isSafeAttachmentDataUrl,
   PROCUREMENT_MATERIAL_CATEGORIES,
   PROCUREMENT_UOMS,
   todayISO
@@ -159,13 +160,17 @@ export function MaterialRequestsPage() {
     }
     const reader = new FileReader();
     reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (!isSafeAttachmentDataUrl(dataUrl)) {
+        addToast('Unsupported file format. Please upload PNG, JPG, WEBP, GIF, PDF, or Word document.', 'warning');
+        return;
+      }
       setLines((prev) =>
-        prev.map((it, i) =>
-          i === idx
-            ? { ...it, attachmentName: file.name, attachmentData: String(reader.result || '') }
-            : it
-        )
+        prev.map((it, i) => (i === idx ? { ...it, attachmentName: file.name, attachmentData: dataUrl } : it))
       );
+    };
+    reader.onerror = () => {
+      addToast('Could not read reference file.', 'error');
     };
     reader.readAsDataURL(file);
   };
@@ -248,7 +253,7 @@ export function MaterialRequestsPage() {
       </div>
 
       {/* Dashboard KPI Cards (Zero Pricing) */}
-      <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
+      <div className="kpi-grid-5">
         <div className="kpi-card">
           <span className="kpi-label">Assigned Projects</span>
           <span className="kpi-value">{assignedProjects.length}</span>
@@ -586,7 +591,7 @@ export function MaterialRequestsPage() {
                             ariaLabel={`Unit row ${idx + 1}`}
                           />
                         </div>
-                        <div className="form-group" style={{ gridColumn: 'span 2' }}>
+                        <div className="form-group span-2">
                           <label className="form-label">Remarks</label>
                           <input
                             className="input"
@@ -684,15 +689,20 @@ export function MaterialRequestsPage() {
                             <td>
                               <div style={{ fontWeight: 600 }}>{it.materialName}</div>
                               <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{it.materialCategory}</div>
-                              {it.attachmentName && (
-                                <a
-                                  href={it.attachmentData || '#'}
-                                  download={it.attachmentName}
-                                  style={{ fontSize: 11, color: 'var(--accent)' }}
-                                >
-                                  Ref: {it.attachmentName}
-                                </a>
-                              )}
+                              {it.attachmentName &&
+                                (isSafeAttachmentDataUrl(it.attachmentData) ? (
+                                  <a
+                                    href={it.attachmentData}
+                                    download={it.attachmentName}
+                                    style={{ fontSize: 11, color: 'var(--accent)' }}
+                                  >
+                                    Ref: {it.attachmentName}
+                                  </a>
+                                ) : (
+                                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                    Ref: {it.attachmentName}
+                                  </span>
+                                ))}
                             </td>
                             <td style={{ fontSize: 12.5 }}>
                               <div>{it.description || '—'}</div>

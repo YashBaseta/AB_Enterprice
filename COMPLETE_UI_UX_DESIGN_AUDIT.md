@@ -1,145 +1,147 @@
 # AB ENTERPRISE — Complete UI/UX Design, Visual Quality & Animation Audit
 
-**Audit Date:** 2026-12-27  
+**Audit Date:** 2026-12-30  
 **Application:** AB ENTERPRISE — Air Conditioning & HVAC Management ERP  
-**Frontend Stack:** React 18 + Vite 5 + Modular CSS Design Tokens (`frontend/src/styles/index.css`)  
-**Verification Scope:** 15 views (Login + 14 ERP modules), 10 responsive breakpoints (`320px` to `1920px`), Automated Chrome & Edge Playwright suites, Vite production build, and Backend API/Unit suites.
+**Frontend Stack:** React `18.3.1`, Vite `5.4.21` (code-split lazy route chunks + modular CSS tokens in `frontend/src/styles/index.css`)  
+**Verification Scope:** **17** full application views (Sign-In + **16** ERP modules) + **8** extra sub-tabs, **29** UI components (`13` shared components + `16` page modules), **10** responsive breakpoints (`320px` to `1920px`), real Chrome before-and-after screenshots, Playwright Chrome & Edge 12-spec E2E suites, and Backend API/Procurement/GST suites.
 
 ---
 
 ## 1. Overall Design Assessment
 
-The AB ENTERPRISE web application already had a structured corporate light-theme shell (fixed left sidebar, sticky topbar with global search & alert popover, KPI bento grid, tab panels, and crisp A4 print views). However, our baseline inspection and automated visual/accessibility audit identified **four systematic visual and UX gaps**:
+The AB ENTERPRISE HVAC ERP features a cohesive, corporate high-contrast light visual identity (`#0c6882` industrial teal primary accent, `#b45309` amber, `#047857` emerald, `#be123c` crimson, crisp white `#ffffff` card surfaces over slate `#f1f5f9`, paired with `Inter` UI typography and tabular `JetBrains Mono` numerical readouts).
 
-1. **WCAG 2.2 AA Contrast Failures across Light Theme (`56` measured failures):** Bright Tailwind `-500` dark-mode accent values (`#06b6d4`, `#10b981`, `#f59e0b`, `#f43f5e`) were rendered directly as foreground text on `#ffffff`, `#f8fafc`, and soft-tinted pill backgrounds (`2.22:1`–`2.54:1` contrast).
-2. **Orphan Card Asymmetry on Dashboard:** `repeat(auto-fill, minmax(235px, 1fr))` arranged 9 KPI cards into 4 + 4 + 1 on `1440px` desktop, leaving an unbalanced 75% empty gap on row 3.
-3. **Minimal Motion Language & Missing Reduced-Motion Support:** Only 1 CSS keyframe (`pulse-ring`) existed, with no page entrance, modal reveal, dropdown open, or toast animations and no `@media (prefers-reduced-motion: reduce)` rule.
-4. **Mobile Touch Targets, Toast Placement & Missing Branding Favicon:** Mobile `btn-sm` buttons measured `27px` tall, toast close buttons measured `20×20px` without an `aria-label`, mobile toasts overlapped KPI cards, global search placeholder clipped inside `310px` on desktop, and missing `/favicon.ico` produced `2` console `404` errors.
+Following feature expansions (Material Requests, Admin Non-Priced Procurement POs, Service Invoices, Invoice Creator, Cash Expense Management, GSTIN Lookup/Comparison, Row Detail Popups, and E-Way Bills), our **Before** visual audit across all **17** live views and **8** tabs uncovered several layout, symmetry, truncation, touch-target, micro-typography, and motion gaps:
 
-After targeted design-token, layout, accessibility, and motion upgrades, all **15 views** passed our automated **After** audit with **0 contrast failures**, **0 touch-target failures**, **0 horizontal overflows**, and **0 console/page errors**.
+1. **Desktop Table Action Clipping at `1440px` (`JobsPage`, `EwayBillTab`):** Wide 8-column tables pushed the rightmost `Actions` column (`Reassign Tech / Manage / Delete` and `Edit / EWB PDF / Delete`) past the container edge on `1440×900` desktops, while hyphenated ERP codes (`QTN-2026-001`, `USR-002`, `JOB-2026-001`) wrapped onto multiple lines.
+2. **Orphan Asymmetric KPI Bento Grids (`3` verified grids):** Both KPI sections in `ExpensesPage` (`Expense Ledger` and `Cash Expense Management`) arranged 4 cards in a 3-column grid (`3 + 1` orphan row leaving 66% blank space), while `ProcurementPage`'s 9 cards rendered `7 + 2` in an `auto-fit(150px)` grid with wrapped 2-line titles.
+3. **Sidebar Nav Truncation:** Left sidebar width (`256px`) truncated `Material Requests & PO` + `1 new` to `Material Request... 1 new`.
+4. **Mobile Touch Targets & Typography Floor:** `status-pill-btn` on `Projects & Service Jobs` measured `22px` height at `375px` (`< 36px`), while `33` visible UI text spans/badges on Dashboard rendered below `11.5px` (`10px–11px`).
+5. **Incomplete Motion Tokens & Lazy Fallback:** `.card` elements had `0s` transition, card stagger animation delay on 9-card grids reached `280ms` (`760ms` total settle time), sticky `.topbar` lacked a scrolled depth transition, arrow links lacked micro-hover movement, and the lazy route `<Suspense>` boundary rendered unstyled plain text.
+
+After systematic CSS token, grid, typography, spacing, and motion upgrades, all **17** audited views and **8** extra tabs passed our **After** audit with **0 contrast failures**, **0 orphan KPI grids**, **0 mobile touch-target failures**, **0 tiny sub-`11.5px` UI texts**, **0 horizontal overflows** across all 10 viewports, and **0 console/page errors**.
 
 ---
 
 ## 2. Theme & Color System Analysis
 
-| Token | Before (`styles/index.css`) | After (`styles/index.css`) | Measured Contrast Impact |
-| :--- | :--- | :--- | :--- |
-| `--accent` / `--accent-hover` | `#06b6d4` / `#0891b2` | `#0c6882` / `#0a546a` (`--accent-bright: #06b6d4`) | Active nav/tabs & `.btn-primary` moved from `2.22:1–2.43:1` to `>= 4.5:1` AA pass |
-| `--accent-soft` | `rgba(6, 182, 212, 0.14)` | `rgba(14, 116, 144, 0.11)` | Subtle corporate cyan pill tint with legible dark teal text |
-| `--emerald` | `#10b981` | `#047857` (`--emerald-bright: #10b981`) | Status pills (`PostgreSQL Live`, `Net Margin`, `Active`) improved from `2.54:1` to AA pass |
-| `--amber` | `#f59e0b` | `#b45309` | Warning badges & pending balances meet WCAG AA text legibility |
-| `--rose` | `#f43f5e` | `#be123c` | Danger alerts, delayed jobs & delete buttons meet WCAG AA |
-| `--violet` / `--blue` | `#8b5cf6` / `#3b82f6` | `#6d28d9` / `#1d4ed8` | Inventory & pipeline highlights aligned to corporate `-700` ink stops |
-| `--text-secondary` / `--text-muted` | `#475569` / `#64748b` | `#334155` / `#526075` | Improved body & metadata legibility across `#f1f5f9` / `#f8fafc` |
+Preserved the established AB ENTERPRISE corporate light theme (`data-theme="light"`, dark mode intentionally removed) while standardizing semantic tokens in `frontend/src/styles/index.css`:
 
-Unified `.btn-outline-accent` and `.btn-outline-emerald` classes in `styles/index.css` replaced ad-hoc inline border/text overrides on `DashboardPage.jsx`, `QuotationsPage.jsx`, `SuppliersPage.jsx`, and `DispatchPage.jsx`.
+- **Primary / Accent:** `--accent: #0c6882` (`--accent-hover: #0a546a`, `--accent-soft: rgba(14, 116, 144, 0.11)`)
+- **Semantic Inks (WCAG AA compliant on `#fff` / `#f8fafc`):** `--emerald: #047857`, `--amber: #b45309`, `--rose: #be123c`, `--violet: #6d28d9`, `--blue: #1d4ed8`
+- **Surfaces & Borders:** `--bg-app: #f1f5f9`, `--bg-surface: #ffffff`, `--bg-surface-2: #f8fafc`, `--border: #e2e8f0`, `--border-strong: #cbd5e1`
+- **Text Ink Hierarchy:** `--text-primary: #0f172a`, `--text-secondary: #334155`, `--text-muted: #526075`
+- **Centralized Motion Tokens Added to `:root`:**
+  - `--dur-fast: 180ms`, `--dur-dropdown: 200ms`, `--dur-card: 240ms`, `--dur-page: 280ms`, `--dur-reveal: 280ms`
+  - `--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1)`, `--ease-smooth: cubic-bezier(0.22, 1, 0.36, 1)`
 
 ---
 
 ## 3. Typography & Hierarchy Analysis
 
-- **Font Stack:** `'Inter'` for UI prose/controls and `'JetBrains Mono'` with `tabular-nums` for GSTINs, invoice numbers, quantities, and currency amounts (`index.html`, `styles/index.css`).
-- **Heading Scale:** Every view enforces a single `<h1>` (`h1.page-title` at `21px`–`23px`, `-0.015em` tracking), paired with `h3.card-title` (`14.5px`) and `h3.modal-title` (`16px`).
-- **Input & Form Controls:** Unified `13px` input/select text with stronger resting borders (`--border-strong`) and a crisp `3px` translucent cyan focus halo (`rgba(6, 182, 212, 0.16)`).
+- **Font Stack:** `Inter` (`sans-serif`) for UI copy and headings; `JetBrains Mono` (`monospace`, `font-variant-numeric: tabular-nums`) for codes, GSTINs, dates, quantities, and currency values.
+- **Heading Semantics:** Verified `h1Count = 1` across every screen (`h1.page-title` `21px–23px`, `h3.card-title` `14.5px`, `h3.modal-title` `16px`).
+- **Minimum Readability Floor (`>= 11.5px`):** Upgraded micro UI elements across `index.css` (`.dash-metric-pill span`, `.line-grid-header`, `.badge.badge-sm`), `DashboardPage.jsx`, `Charts.jsx` (`10.5px`/`11px` SVG labels → `11.5px`), `BillingPage.jsx`, and `GstLookupField.jsx`. Post-fix DOM audit confirmed `tinyTextPages: []` (`0` sub-`11.5px` visible screen elements on Dashboard, down from `33`).
 
 ---
 
-## 4. Page-by-Page Visual Audit
+## 4. Page-by-Page Visual Audit (17 Views + 8 Tabs)
 
-| # | Route / View | Inspected Files | Key Baseline Observations | Status After Fixes |
+| # | Route / View | Before Observation (1440px / 375px) | Improvements Applied | After Status |
 | :---: | :--- | :--- | :--- | :--- |
-| 0 | Sign-In Screen | `LoginScreen.jsx` | Harsh `#06212a` ink on bright cyan button; `PostgreSQL Live` badge `2.54:1` contrast; missing favicon 404 | **Pass** — `#0c6882` primary CTA with crisp `#fff` ink, AA badge, SVG favicon |
-| 1 | Dashboard | `DashboardPage.jsx`, `Charts.jsx` | 4+4+1 orphan KPI grid at `1440px`; 6 contrast issues; clipped search text; mobile toast overlap | **Pass** — Balanced **3×3** KPI grid, clean search bar, responsive bottom toast, 0 contrast errors |
-| 2 | Customers & Sites | `CustomersPage.jsx` | Topbar & active nav low contrast (`2.43:1`); missing app footer framing | **Pass** — High-contrast active nav stripe & header badges, consistent `.app-footer` |
-| 3 | Quotations & BOQ | `QuotationsPage.jsx`, `ExcelQuoteModal.jsx` | Inline cyan Excel upload button (`2.32:1`); active nav contrast failure | **Pass** — Unified `.btn-outline-accent` class & high-contrast BOQ highlights |
-| 4 | Projects & Service Jobs | `JobsPage.jsx` | Active nav & badge contrast `< 4.5:1`; no page entrance animation | **Pass** — Smooth 280ms `.page-stage` transition & AA status pills |
-| 5 | Site Work & Service Log | `ProductionPage.jsx` | Active tab contrast `2.22:1`; desktop topbar contrast errors | **Pass** — Crisp `.tab-btn.active` pill + underline, 0 contrast issues |
-| 6 | AMC & Service Contracts | `MachinesPage.jsx` | Separated AMC Contracts & Service Invoices into 2 `.tabs`; initial tab contrast `2.22:1` | **Pass** — Balanced 2-tab layout (`AMC Contracts & PM Calls`, `Service Invoices`), high-contrast UI |
-| 7 | Material Dispatch & DC | `DispatchPage.jsx` | Upload Excel/PDF button inline styles (`2.32:1`); modal lacking entrance motion | **Pass** — `.btn-outline-accent`, modal scale-in animation, responsive 2-col mobile grid |
-| 8 | HVAC Materials & Units | `MaterialsPage.jsx` | Active tab & alert badge contrast `< 4.5:1` | **Pass** — High-contrast rose/teal pills, smooth tab hover/active states |
-| 9 | HVAC Tools & Refrigerant | `ToolingPage.jsx` | Reference `.tabs` view; active tab text low contrast (`2.22:1`) | **Pass** — Improved tab legibility and sticky blurred topbar |
-| 10 | Suppliers & POs | `SuppliersPage.jsx` | `Create Invoice` inline cyan button (`2.32:1`) & `Supplier Master` active tab (`2.22:1`) | **Pass** — Unified `.btn-outline-accent` button, crisp 3-tab navigation |
-| 11 | Proforma & GST Invoices | `BillingPage.jsx` | `Invoices & Proforma` active tab `2.22:1`; receivable/paid ink tokens light | **Pass** — High-contrast financial columns (`#047857` / `#be123c`) |
-| 12 | Expenses & P&L | `ExpensesPage.jsx` | Expense/profit KPI text used light `-500` amber/emerald tokens | **Pass** — High-contrast `-700` semantic palette across KPI strip & tables |
-| 13 | Reports & Export | `ReportsPage.jsx` | 12 mobile `.btn-sm` selector pills measured only `27px` height on `375px` viewport | **Pass** — Mobile `.btn-sm` enforces `min-height: 36px` comfortable touch targets |
-| 14 | Users, Roles & Audit | `UsersPage.jsx` | Mobile `Edit`/`Deactivate` `.btn-sm` buttons at `27px` height; `Active` badge `2.54:1` | **Pass** — Enlarged mobile action targets (`>= 36px`), high-contrast status pills |
+| 0 | Sign-In (`LoginScreen.jsx`) | Clean card, focus halo, AA contrast | Preserved clean light login framing + DB live pill | **PASS** (0 overflow, AA) |
+| 1 | `Dashboard` | Competing dual `.btn-primary` buttons in Hero; `33` micro-labels `< 11.5px`; truncated sidebar `Material Request...` | Single primary Hero CTA (`New Project / Job`), `.btn-outline-accent` for `Manual Quotation`, `.btn-arrow` hover nudge, `11.5px+` type scale, `280px` sidebar | **PASS** (0 tiny text, 3×3 symmetry) |
+| 2 | `Customers & Sites` | Good table layout; GSTIN comparison button slightly compact (`11px`) | `.badge-sm` `11.5px` + wrapped mobile `GstLookupField` flex row (`36px+` controls) | **PASS** |
+| 3 | `Quotations & BOQ` | `QTN-2026-001` wrapped across hyphen (`QTN-2026-\n001`) | `.table-compact` + `.nowrap` on quote numbers & dates | **PASS** (single-line quote codes) |
+| 4 | `Projects & Service Jobs` | **Actions clipped off right edge at `1440px`**; mobile `.status-pill-btn` only `22px` tall; search input clipped | `.table-compact` wrapping multi-word headers cleanly, `.table-actions`, `.nowrap` codes, `min-height: 36px` mobile status pills | **PASS** (0 clipping, `36px+` mobile tap) |
+| 5 | `Site Work & Service Log` | 4-tab layout clean; lazy fallback was plain unstyled text | `.module-loader` spinner state + `180ms` smooth tab transitions | **PASS** |
+| 6 | `AMC & Service Contracts` | Card displayed empty `"Capacity:"` label when `capacitySummary` blank | Conditional render omits blank Capacity row cleanly | **PASS** |
+| 7 | `Material Requests` | Inline `gridTemplateColumns` override for 5 KPI cards | Standardized `.kpi-grid-5` responsive CSS class (`5 -> 3 -> 2 -> 1`) | **PASS** |
+| 8 | `Material Dispatch & DC` | Consistent table & challan upload dropzone | `240ms` card transition + mobile `38px` inputs | **PASS** |
+| 9 | `HVAC Materials & Units` | Clean stock table & movement history tabs | Unified sidebar width (`280px`), `180ms` tabs | **PASS** |
+| 10 | `HVAC Tools & Refrigerant` | Clean 3-tab tooling & gas tracker | Consistent header spacing & hover states | **PASS** |
+| 11 | `Material Requests & PO` | **9 KPI cards rendered `7 + 2` uneven orphan grid** with 2-line wrapped headers; last card half-faded at `260ms` capture | Replaced with clean **3×3 `.kpi-grid` symmetry** matching Dashboard + subtle `--kpi-accent` borders + faster `18ms` stagger (`280ms` duration) | **PASS** (3×3 balanced grid, sharp full opacity) |
+| 12 | `Suppliers & POs` | 3 tabs (`Supplier Master`, `Purchase Orders`, `Invoice Creator`) well aligned | Smooth tab/card transitions + clean mobile modal widths | **PASS** |
+| 13 | `Proforma & Tax Invoices` | **`E-Way Bills` 8-column table clipped `Edit`/`Actions` off right edge at `1440px`** (`Ed...`) | Applied `.table-compact`, `.nowrap` Doc/EWB numbers, constrained `Valid From` column, and `.table-actions` | **PASS** (`Edit`, `EWB PDF`, `Delete` 100% visible) |
+| 14 | `Expenses & P&L` | **Both Expense Ledger & Cash Expense Management tabs showed `3 + 1` orphan KPI card** | Added `.kpi-grid-4` (`4` cols desktop → `2` tablet → `1` mobile) for crisp single-row balance | **PASS** (0 orphan rows) |
+| 15 | `Reports & Export` | Clean 15-selector wrap & report preview | `240ms` surface transitions + accessible mobile `36px+` pills | **PASS** |
+| 16 | `Users, Roles & Audit` | `USR-002` wrapped across hyphen (`USR-\n002`) | `.table-compact`, `.nowrap` user code & shift columns, `.table-actions` alignment | **PASS** |
 
 ---
 
 ## 5. Section-by-Section Improvements
 
-- **Header & Sticky Topbar (`Layout.jsx`):** Added translucent backdrop blur (`rgba(255, 255, 255, 0.92); backdrop-filter: blur(8px)`), widened global search box (`360px`) with crisp unclipped placeholder text and focus ring, and added uniform `0` contrast errors across status badges.
-- **Left Sidebar Navigation:** Added a `3px` inset active indicator bar (`box-shadow: inset 3px 0 0 var(--accent)`) on `.nav-item.active` and smooth transitions.
-- **Executive Hero & KPI Bento Grid (`DashboardPage.jsx`):** Converted `.kpi-grid` from `auto-fill` (which caused a 4+4+1 orphan row) into an explicit `repeat(3, minmax(0, 1fr))` -> `repeat(2, ...)` -> `1fr` responsive system.
-- **Consistent App Footer (`Layout.jsx`):** Added `.app-footer.no-print` displaying brand tagline, location, and GSTIN cleanly across all 14 internal pages while keeping printouts clean.
+- **Navigation & Sticky Topbar (`Layout.jsx`, `styles/index.css`):** Expanded sidebar from `256px` → `280px` so every module name + status badge fits untruncated; added scroll listener applying `.topbar.is-scrolled` elevation shadow when scrolled (`scrollY > 8`).
+- **Executive Hero & KPI Systems (`DashboardPage.jsx`, `ExpensesPage.jsx`, `ProcurementPage.jsx`, `MaterialRequestsPage.jsx`):** Established clear Hero primary vs secondary CTA hierarchy and balanced CSS grid classes (`.kpi-grid` `3×3`, `.kpi-grid-4` `4×1`, `.kpi-grid-5` `5×1`).
+- **Dense Operational Tables (`JobsPage.jsx`, `EwayBillTab.jsx`, `QuotationsPage.jsx`, `UsersPage.jsx`):** Added `.table-compact`, `.table-actions`, and `.nowrap` utilities so multi-action rows remain completely visible without clipping on `1440px` desktop viewports.
+- **Toast Interaction (`styles/index.css`):** Configured `.toast-stack { pointer-events: none; }` and `.toast { pointer-events: auto; }` so toast container whitespace never blocks underlying controls.
 
 ---
 
 ## 6. Animation & Motion Audit
 
-| Component / Event | Keyframe / Rule | Timing & Easing | Notes |
-| :--- | :--- | :--- | :--- |
-| Page Route Switch (`.page-stage`) | `@keyframes pageEnter` | `280ms cubic-bezier(0.22, 1, 0.36, 1)` | Fade + subtle `8px` upward reveal keyed by `activePage` |
-| Modal Backdrop (`.modal-backdrop`) | `@keyframes modalBackdropIn` | `180ms ease-out` | Smooth backdrop fade-in |
-| Modal Dialog (`.modal`) | `@keyframes modalPanelIn` | `220ms cubic-bezier(0.16, 1, 0.3, 1)` | Crisp `10px` slide + subtle `0.985 -> 1` scale |
-| Dropdowns & Popovers (`.status-dropdown-menu`, `.popover-panel`, `.search-dropdown`) | `@keyframes dropdownReveal` | `180ms cubic-bezier(0.16, 1, 0.3, 1)` | Top-anchored reveal without layout shift |
-| Toast Notifications (`.toast`) | `@keyframes toastSlideIn` | `220ms cubic-bezier(0.16, 1, 0.3, 1)` | Smooth bottom-edge toast entrance |
-| Buttons & Interactive Cards | CSS transitions | `160ms–200ms cubic-bezier(0.22, 1, 0.36, 1)` | Subtle `-1px` / `-2px` hover lift and `0.985` active press feedback |
-| Accessibility | `@media (prefers-reduced-motion: reduce)` | `0.01ms` + `dash-pulse: none` | Full WCAG reduced-motion compliance |
+| Interaction / Element | Implementation | Duration & Easing | Compliance |
+|---|---|---|---|
+| **Page Route Switch (`.page-stage`)** | `@keyframes pageEnter` | `280ms cubic-bezier(0.22, 1, 0.36, 1)` | Within `250–400ms` page band |
+| **KPI Card Stagger (`.kpi-card`)** | `@keyframes cardReveal` (`18ms` step, `144ms` max delay) | `280ms cubic-bezier(0.16, 1, 0.3, 1)` | Snappy entrance, zero layout shift |
+| **Cards & Tiles (`.card`, `.kpi-card`, `.machine-tile`)** | Border, shadow & elevation transitions | `240ms cubic-bezier(0.22, 1, 0.36, 1)` | Within `200–350ms` card band (`0s` → `0.24s`) |
+| **Buttons, Tabs, Nav, Icon Buttons, Arrow Cues** | `.btn`, `.tab-btn`, `.nav-item`, `.btn-arrow` (`2.5px` hover shift) | `180ms cubic-bezier(0.22, 1, 0.36, 1)` | Within `150–250ms` interactive band |
+| **Dropdowns, Popovers & Search Menus** | `@keyframes dropdownReveal` | `200ms cubic-bezier(0.16, 1, 0.3, 1)` | Within `180–250ms` dropdown band |
+| **Modals & Toasts** | `@keyframes modalBackdropIn` (`180ms`), `modalPanelIn` & `toastSlideIn` (`220ms`) | `180–220ms cubic-bezier(0.16, 1, 0.3, 1)` | Smooth, non-jarring reveal |
+| **Lazy Suspense Route Loader (`.module-loader`)** | `@keyframes spinRotate` spinner | `700ms linear infinite` | Replaces plain loading text |
+| **Reduced Motion (`prefers-reduced-motion`)** | `@media (prefers-reduced-motion: reduce)` | `0.01ms` reset across all elements + `.dash-pulse` disabled | Verified `reducedMotion: true` in CSSOM |
 
 ---
 
 ## 7. Responsive Design Audit
 
-Automated Playwright viewport checks verified **0 horizontal overflows** (`document.documentElement.scrollWidth <= window.innerWidth`) across all **10 breakpoints** (`320px`, `375px`, `390px`, `430px`, `768px`, `1024px`, `1280px`, `1366px`, `1440px`, `1920px`) on Dashboard, Projects & Service Jobs, AMC & Service Contracts, and Proforma & Tax Invoices, plus all 15 views at `1440px` and `375px`.  
-Mobile toasts now span cleanly (`left: 12px; right: 12px; bottom: 12px`), `.btn` enforces `min-height: 40px`, `.btn-sm` enforces `min-height: 36px`, and `.toast-close-btn` enforces `32×32px` on mobile.
+Verified in live headless Chrome (`ui_audit_v2.mjs`) across **all 10 breakpoints** (`320px`, `375px`, `390px`, `430px`, `768px`, `1024px`, `1280px`, `1366px`, `1440px`, `1920px`) on `Dashboard`, `Projects & Service Jobs`, `Material Requests & PO`, `Proforma & Tax Invoices`, and `Expenses & P&L` (**50** matrix checks → **0 overflows**), plus **all 17 pages** at `1440px` & `375px` (**0 overflows**) and Playwright Test 2 across both Chrome & Edge.
 
 ---
 
 ## 8. Accessibility Findings (WCAG 2.2 AA)
 
-- **Contrast Compliance:** Resolved all **56** baseline WCAG AA foreground contrast failures across active nav items, tabs, status pills, hero labels, and outline CTA buttons (`After = 0`).
-- **Keyboard Focus Visibility:** Extended `2px solid var(--accent)` `:focus-visible` outlines to `.search-result-item`, `.status-pill-btn`, and `.status-dropdown-item`, and added a soft `3px` halo on focused inputs/selects/textareas.
-- **Accessible Controls:** Added `aria-label="Dismiss notification"` to the toast close button in `Layout.jsx` and verified single-`<h1>` heading semantics across every view.
-- **Reduced Motion:** Added `@media (prefers-reduced-motion: reduce)` globally in `styles/index.css`.
+- **Contrast Compliance:** `contrastIssuePages: []` (**0** foreground contrast failures across all **17 views** and **8 tabs**).
+- **Touch Target Sizing (`>= 36px` mobile):** Resolved `status-pill-btn` `22px` mobile height failure (`touchTargetPages: []` across all 17 mobile views).
+- **Navigation & Focus:** Keyboard `.skip-link` to `#main-content`, single `<h1>` per page, `focus-visible` outlines (`2px solid var(--accent)`), and full `prefers-reduced-motion` support.
 
 ---
 
-## 9. Issues Identified & Improvements Implemented
+## 9. Issues Identified, Improvements Implemented & Remaining Issues
 
 - **Modified Files:**
-  - `frontend/index.html` — Embedded SVG favicon (`0` console 404 errors).
-  - `frontend/src/styles/index.css` — Calibrated WCAG AA light palette tokens, balanced `.kpi-grid` breakpoints, `.btn-outline-accent` / `.btn-outline-emerald`, sticky topbar glassmorphic header, 6 CSS motion keyframes, `@media (prefers-reduced-motion: reduce)`, `.app-footer`, mobile toast positioning, and mobile touch-target minimums.
-  - `frontend/src/components/Layout.jsx` — Keyed `.page-stage` transition container, unclipped search placeholder, accessible toast close button, and global `.app-footer`.
-  - `frontend/src/pages/DashboardPage.jsx`, `QuotationsPage.jsx`, `SuppliersPage.jsx`, `DispatchPage.jsx` — Replaced ad-hoc inline outline button colors with unified semantic `.btn-outline-accent` and `.btn-outline-emerald` classes.
+  - [styles/index.css](file:///d:/AB%20ENTERPRICE/frontend/src/styles/index.css) — Motion timing tokens, `280px` sidebar width, `.kpi-grid-4`, `.kpi-grid-5`, staggered `cardReveal`, `.card`/`.tab-btn`/`.btn-arrow` transitions, `.topbar.is-scrolled`, `.table-compact`/`.nowrap`/`.table-actions`, mobile `36px+` `.status-pill-btn` & `38px+` inputs, `.module-loader` spinner, `.toast-stack` pass-through.
+  - [App.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/App.jsx) — Styled `<Suspense>` `.module-loader` fallback spinner.
+  - [Layout.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/components/Layout.jsx) — Topbar scroll elevation class (`.is-scrolled`).
+  - [DashboardPage.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/pages/DashboardPage.jsx), [Charts.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/components/Charts.jsx), [BillingPage.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/pages/BillingPage.jsx), [GstLookupField.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/components/GstLookupField.jsx) — Hero CTA hierarchy, arrow micro-interactions, `11.5px+` readable typography scale, wrapped GST lookup bar on mobile.
+  - [ExpensesPage.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/pages/ExpensesPage.jsx), [ProcurementPage.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/pages/ProcurementPage.jsx), [MaterialRequestsPage.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/pages/MaterialRequestsPage.jsx) — Eliminated orphan KPI grids (`4×1`, `3×3`, `5×1`).
+  - [JobsPage.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/pages/JobsPage.jsx), [EwayBillTab.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/components/EwayBillTab.jsx), [QuotationsPage.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/pages/QuotationsPage.jsx), [UsersPage.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/pages/UsersPage.jsx), [MachinesPage.jsx](file:///d:/AB%20ENTERPRICE/frontend/src/pages/MachinesPage.jsx) — Fixed desktop `1440px` action clipping, single-line ERP code columns, and hidden empty Capacity field.
+- **Remaining Visual Issues:** **0** confirmed visual, layout, contrast, touch-target, or motion regressions.
 
 ---
 
-## 10. Remaining Visual Issues
+## 10. Before-and-After Visual Screenshots
 
-- **None identified** across automated visual contrast, responsive overflow, console/runtime errors, or mobile touch targets (`0` remaining visual regressions). As a future performance/DX note outside UI design, Vite noted a standard bundle chunk size advisory (`> 500 kB`) due to inlined PDF/Excel export libraries (`jspdf`, `html2canvas`, `xlsx`).
-
----
-
-## 11. Before-and-After Visual Artifacts
-
-All captured full-viewport and mobile comparison screenshots from our automated Chrome audit are stored in:
-- **Before Screenshots:** `C:\Users\vanda\.gemini\antigravity\brain\1d96d6cc-5e13-40f7-8b20-9a78932ee239\scratch\ui_audit\before\` (`00-login-1440.png` through `14-users-roles-audit-375.png`)
-- **After Screenshots:** `C:\Users\vanda\.gemini\antigravity\brain\1d96d6cc-5e13-40f7-8b20-9a78932ee239\scratch\ui_audit\after\` (`00-login-1440.png` through `14-users-roles-audit-375.png`)
+Captured across all **17 views** (`1440×900` Desktop & `375×667` Mobile) + **8 sub-tabs** (`50` PNG pairs total) via `ui_audit_v2.mjs` in:
+- **Before Screenshots:** `C:\Users\vanda\.gemini\antigravity\brain\1d96d6cc-5e13-40f7-8b20-9a78932ee239\scratch\ui_audit_v2\before\` (`00-login-1440.png` – `16-users-roles-audit-375.png`)
+- **After Screenshots:** `C:\Users\vanda\.gemini\antigravity\brain\1d96d6cc-5e13-40f7-8b20-9a78932ee239\scratch\ui_audit_v2\after\` (`00-login-1440.png` – `16-users-roles-audit-375.png`)
 
 ---
 
-## 12. Final Summary
+## 11. Final Summary
 
-- **Total pages inspected:** 15 (Login + 14 ERP modules)
-- **Total components inspected:** 25 (`11` shared components + `14` page modules + global CSS/HTML shell)
-- **Total visual/accessibility issues identified:** 76 (`56` contrast failures + `18` small mobile touch targets + `2` missing favicon 404 console errors, plus orphan KPI grid row, missing motion keyframes/reduced-motion rule, search placeholder clipping, and mobile toast positioning)
-- **Total issues fixed:** 76 / 76 automated audit items + all layout/motion polish items
-- **Total animations inspected & implemented:** 6 CSS keyframe animations (`pageEnter`, `modalBackdropIn`, `modalPanelIn`, `dropdownReveal`, `toastSlideIn`, `pulse-ring`) + card/button micro-interactions + `@media (prefers-reduced-motion: reduce)`
-- **Responsive viewports tested:** 10 (`320px`, `375px`, `390px`, `430px`, `768px`, `1024px`, `1280px`, `1366px`, `1440px`, `1920px`) — `0` overflows
-- **Automated Test Verification (Post-Final-Edit):**
-  - `npm test` (Backend GST Unit Suite): **12/12 passed**
-  - `npm run build` (Vite Production Build): **Succeeded**
-  - Chrome Playwright E2E (`npm run test:e2e`): **5/5 passed** (`28.4s`)
-  - Edge Playwright E2E (`npm run test:e2e`): **5/5 passed** (`27.8s`)
+- **Total pages inspected:** **17** (`LoginScreen` + `16` ERP modules) + **8** sub-tabs inspected interactively
+- **Total components inspected:** **29** (`13` shared components + `16` page components + global CSS/HTML shell)
+- **Total visual/UI issues identified in Baseline v2:** **49** (`33` visible micro-labels `< 11.5px` on Dashboard, `3` orphan asymmetric KPI grids across Expenses/Procurement, `2` desktop `1440px` table action-clipping issues in Jobs & E-Way Bills, `3` hyphen-splitting code tables, `1` mobile `22px` status-pill touch target, `1` truncated sidebar item, `1` competing dual primary hero CTA, `1` blank AMC capacity field, `1` missing card hover/surface transition (`0s`), `1` unstyled lazy route fallback, `1` flat scroll header, and `1` pointer-blocking `.toast-stack`)
+- **Total visual issues fixed:** **49 / 49**
+- **Total animations inspected & refined:** **8** CSS keyframes (`spinRotate`, `cardReveal`, `pageEnter`, `modalBackdropIn`, `modalPanelIn`, `dropdownReveal`, `toastSlideIn`, `pulse-ring`) + card (`0.24s`), button/nav/tab/arrow (`0.18s`), and topbar scroll transitions + `prefers-reduced-motion` support
+- **Responsive viewports tested:** **10** (`320px`, `375px`, `390px`, `430px`, `768px`, `1024px`, `1280px`, `1366px`, `1440px`, `1920px`) — **0 overflows**
+- **Post-Final-Edit Automated Test & Build Verification:**
+  - `ui_audit_v2.mjs` (`after`): **17/17 views**, **8/8 tabs**, **50/50 responsive viewport checks** — `0` overflows, `0` orphan grids, `0` contrast failures, `0` touch target issues, `0` tiny text flags, `0` console/page errors
+  - **Playwright E2E — Google Chrome:** **12/12 passed** (`3.4 min`)
+  - **Playwright E2E — Microsoft Edge:** **12/12 passed** (`3.0 min`)
+  - **Backend GST Unit Suite (`npm test`):** **12/12 passed** (`201.99 ms`)
+  - **Backend API Integration & Security Suite (`npm run test:api`):** **6/6 passed** (`2331.34 ms`)
+  - **Backend Procurement Workflow Suite (`npm run test:procurement`):** **1/1 passed** (`2127.58 ms`)
+  - **Clean Vite Production Build (`npm run build`):** **Succeeded** (`471` modules in `4.07 s`; entry `255.02 kB` / `77.29 kB` gzip)
 - **Remaining visual issues:** **0**

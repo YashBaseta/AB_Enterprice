@@ -412,14 +412,14 @@ export function EwayBillTab({ openSignal }) {
         </div>
 
         <div className="table-wrap">
-          <table className="table">
+          <table className="table table-compact">
             <thead>
               <tr>
                 <th>Unique No. / Ref</th>
-                <th>Document &amp; Date</th>
-                <th>Recipient &amp; Delivery</th>
+                <th>Doc &amp; Date</th>
+                <th>Consignee &amp; Place</th>
                 <th>Reason &amp; Transporter</th>
-                <th className="text-right">Value of Goods</th>
+                <th className="text-right">Value</th>
                 <th>HSN / Valid From</th>
                 <th>Status</th>
                 <th className="text-right">Actions</th>
@@ -476,16 +476,16 @@ export function EwayBillTab({ openSignal }) {
                     }}
                   >
                     <td>
-                      <div className="mono" style={{ fontWeight: 700 }}>{ewb.portalEwbNo || ewb.ewbNumber}</div>
+                      <div className="mono nowrap" style={{ fontWeight: 700 }}>{ewb.portalEwbNo || ewb.ewbNumber}</div>
                       {ewb.portalEwbNo && (
-                        <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        <div className="mono nowrap" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                           Ref: {ewb.ewbNumber}
                         </div>
                       )}
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Portal: {ewb.portal || '1'}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Portal: {ewb.portal || '1'}</div>
                     </td>
                     <td>
-                      <div className="mono" style={{ fontWeight: 600 }}>Doc #{ewb.docNumber || '—'}</div>
+                      <div className="mono nowrap" style={{ fontWeight: 600 }}>Doc #{ewb.docNumber || '—'}</div>
                       <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                         {formatSlashDate(ewb.docDate || ewb.date)} · {ewb.transactionType || 'Bill To - Ship To'}
                       </div>
@@ -502,13 +502,13 @@ export function EwayBillTab({ openSignal }) {
                         {formatTransporterLine(ewb)}
                       </div>
                     </td>
-                    <td className="text-right mono" style={{ fontWeight: 700 }}>
+                    <td className="text-right mono nowrap" style={{ fontWeight: 700 }}>
                       {formatINRDecimal(tot.grandTotal)}
-                      <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--text-muted)' }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 400, color: 'var(--text-muted)' }}>
                         {ewb.distanceKm || 0} Kms
                       </div>
                     </td>
-                    <td style={{ fontSize: 11.5, maxWidth: 200 }}>
+                    <td style={{ fontSize: 11.5, maxWidth: 165 }}>
                       <div className="mono" style={{ fontWeight: 600 }}>{hsnSummary}</div>
                       <div style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={validFromTxt}>
                         {validFromTxt}
@@ -517,7 +517,7 @@ export function EwayBillTab({ openSignal }) {
                     <td>
                       <select
                         className="select"
-                        style={{ minWidth: 108, padding: '4px 8px', fontSize: 12 }}
+                        style={{ minWidth: 96, padding: '4px 8px', fontSize: 12 }}
                         value={ewb.status}
                         onChange={(e) => updateEwayBillStatus(ewb.id, e.target.value)}
                         aria-label={`Status for ${ewb.ewbNumber}`}
@@ -528,7 +528,7 @@ export function EwayBillTab({ openSignal }) {
                       </select>
                     </td>
                     <td className="text-right">
-                      <div style={{ display: 'inline-flex', gap: 6 }}>
+                      <div className="table-actions">
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditModal(ewb)}>
                           Edit
                         </button>
@@ -676,7 +676,7 @@ export function EwayBillTab({ openSignal }) {
               />
             </div>
 
-            <div className="form-group" style={{ gridColumn: 'span 2' }}>
+            <div className="form-group span-2">
               <label className="form-label">Entered By</label>
               <input
                 className="input"
@@ -743,7 +743,7 @@ export function EwayBillTab({ openSignal }) {
                   <strong style={{ fontSize: 12.5 }}>GSTIN of Supplier &amp; Place of Dispatch</strong>
                   <input className="input mono" placeholder="Supplier GSTIN" value={form.fromGstin} onChange={(e) => setForm({ ...form, fromGstin: e.target.value.toUpperCase() })} />
                   <input className="input" placeholder="Supplier Name" value={form.fromName} onChange={(e) => setForm({ ...form, fromName: e.target.value })} />
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.8fr', gap: 6 }}>
+                  <div className="ewb-place-grid">
                     <input className="input" placeholder="Dispatch City / Address" value={form.fromAddress} onChange={(e) => setForm({ ...form, fromAddress: e.target.value })} />
                     <input className="input" placeholder="State" value={form.fromState} onChange={(e) => setForm({ ...form, fromState: e.target.value.toUpperCase() })} />
                     <input className="input mono" maxLength={6} placeholder="Pin" value={form.fromPincode} onChange={(e) => setForm({ ...form, fromPincode: e.target.value.replace(/\D/g, '') })} />
@@ -779,7 +779,7 @@ export function EwayBillTab({ openSignal }) {
                     placeholder="Select or enter Recipient Name *"
                     ariaLabel="Toggle Consignee options"
                   />
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.8fr', gap: 6 }}>
+                  <div className="ewb-place-grid">
                     <input className="input" placeholder="Delivery Place / Address" value={form.toAddress} onChange={(e) => setForm({ ...form, toAddress: e.target.value })} />
                     <input className="input" placeholder="State" value={form.toState} onChange={(e) => setForm({ ...form, toState: e.target.value.toUpperCase() })} />
                     <input className="input mono" maxLength={6} placeholder="Pin" value={form.toPincode} onChange={(e) => setForm({ ...form, toPincode: e.target.value.replace(/\D/g, '') })} />
@@ -837,7 +837,7 @@ export function EwayBillTab({ openSignal }) {
                     />
                     <input
                       type="number"
-                      min="1"
+                      min="0.01"
                       step="any"
                       required
                       className="input mono"
@@ -928,7 +928,7 @@ export function EwayBillTab({ openSignal }) {
               <label className="form-label">HSN Code Label Override (Optional)</label>
               <input className="input mono" placeholder="Auto e.g. 73181500 - ( +2 )" value={form.hsnOverride} onChange={(e) => setForm({ ...form, hsnOverride: e.target.value })} />
             </div>
-            <div className="form-group" style={{ gridColumn: 'span 2' }}>
+            <div className="form-group span-2">
               <label className="form-label">Valid From Note (Optional)</label>
               <input className="input" placeholder="Auto: Not Valid for Movement as Part B is not entered [XKms]" value={form.validFrom} onChange={(e) => setForm({ ...form, validFrom: e.target.value })} />
             </div>

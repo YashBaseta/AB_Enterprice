@@ -442,6 +442,44 @@ test('AB ENTERPRISE API Integration & Security Suite', { skip: !QA_DB_URL ? 'Set
     const badJson = await apiReq('POST', '/api/customers', '{bad-json', auth);
     assert.equal(badJson.status, 400);
 
+    // Material Request attachment security allowlist: reject HTML/script data URIs
+    const tempJob = await apiReq('POST', '/api/jobs', {
+      customerId: custId,
+      customerPoNumber: 'PO-MR-SEC',
+      partName: 'MR Security Check Job',
+      drawingNumber: 'DWG-SEC',
+      materialGrade: 'VRF',
+      quantity: 2,
+      ratePerPiece: 1000,
+      expectedDeliveryDate: '2026-12-31',
+      assignedTechnician: 'Admin'
+    }, auth);
+    assert.equal(tempJob.status, 200);
+    const badAttachMr = await apiReq('POST', '/api/material-requests', {
+      jobId: tempJob.json.item.id,
+      items: [
+        {
+          materialName: 'Copper Pipe',
+          materialCategory: 'Copper Piping & Fittings',
+          requestedQty: 1,
+          unit: 'Nos',
+          attachmentName: 'evil.html',
+          attachmentData: 'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg=='
+        }
+      ]
+    }, auth);
+    assert.equal(badAttachMr.status, 400);
+    await apiReq('DELETE', `/api/jobs/${tempJob.json.item.id}`, {}, auth);
+
+    // Failed login brute-force protection: 10 failures allowed (401), 11th returns 429
+    const dummyUser = `brute_qa_${Date.now()}`;
+    for (let i = 0; i < 10; i++) {
+      const r = await apiReq('POST', '/api/auth/login', { userId: dummyUser, password: 'badpassword' });
+      assert.equal(r.status, 401);
+    }
+    const rateLimited = await apiReq('POST', '/api/auth/login', { userId: dummyUser, password: 'badpassword' });
+    assert.equal(rateLimited.status, 429);
+
     const delTech = await apiReq('DELETE', `/api/users/${techUserId}`, {}, auth);
     assert.equal(delTech.status, 200);
   });

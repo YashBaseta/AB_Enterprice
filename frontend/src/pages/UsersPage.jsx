@@ -103,7 +103,7 @@ export function UsersPage() {
 
       {tab === 'users' && (
         <div className="card table-wrap">
-          <table className="table">
+          <table className="table table-compact">
             <thead>
               <tr>
                 <th>Code</th>
@@ -146,8 +146,8 @@ export function UsersPage() {
                       });
                     }}
                   >
-                    <td className="mono">{u.id}</td>
-                    <td className="mono" style={{ fontWeight: 600 }}>{u.username || u.id}</td>
+                    <td className="mono nowrap">{u.id}</td>
+                    <td className="mono nowrap" style={{ fontWeight: 600 }}>{u.username || u.id}</td>
                     <td style={{ fontWeight: 600 }}>{u.name}</td>
                     <td>
                       <div>{u.email}</div>
@@ -157,7 +157,7 @@ export function UsersPage() {
                       {isOwner ? (
                         <select
                           className="select"
-                          style={{ width: 'auto', minWidth: 170, padding: '5px 8px', fontSize: 12 }}
+                          style={{ width: 'auto', minWidth: 160, padding: '5px 8px', fontSize: 12 }}
                           value={u.roleId}
                           onChange={(e) => updateUser(u.id, { ...u, roleId: e.target.value })}
                           aria-label={`Change role for ${u.name}`}
@@ -170,10 +170,10 @@ export function UsersPage() {
                         <span className="badge badge-cyan">{role?.name}</span>
                       )}
                     </td>
-                    <td>{u.shift}</td>
+                    <td className="nowrap">{u.shift}</td>
                     <td><span className={`badge ${getStatusBadgeClass(u.status)}`}>{u.status}</span></td>
                     <td className="text-right">
-                      <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                      <div className="table-actions">
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
@@ -274,7 +274,7 @@ export function UsersPage() {
 
       {tab === 'audit' && (
         <div className="card table-wrap">
-          <table className="table">
+          <table className="table table-compact">
             <thead>
               <tr>
                 <th>Timestamp</th>

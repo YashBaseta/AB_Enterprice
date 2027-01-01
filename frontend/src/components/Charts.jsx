@@ -51,7 +51,7 @@ export function RevenueExpenseChart({ data }) {
                 y={y + 4}
                 textAnchor="end"
                 fill="var(--text-muted)"
-                fontSize="10.5"
+                fontSize="11.5"
                 fontFamily="var(--font-mono)"
               >
                 {val >= 100000 ? `${(val / 100000).toFixed(1)}L` : `${Math.round(val / 1000)}k`}
@@ -90,6 +90,7 @@ export function RevenueExpenseChart({ data }) {
                 rx="4"
                 fill="url(#revGrad)"
                 opacity={hoverIdx !== null && !isHovered ? 0.6 : 1}
+                style={{ transition: 'opacity 180ms ease' }}
               />
               <rect
                 x={cx + 2}
@@ -99,6 +100,7 @@ export function RevenueExpenseChart({ data }) {
                 rx="4"
                 fill="url(#expGrad)"
                 opacity={hoverIdx !== null && !isHovered ? 0.6 : 1}
+                style={{ transition: 'opacity 180ms ease' }}
               />
               <text
                 x={cx}
@@ -106,7 +108,7 @@ export function RevenueExpenseChart({ data }) {
                 textAnchor="middle"
                 fill={isHovered ? 'var(--text-primary)' : 'var(--text-secondary)'}
                 fontWeight={isHovered ? '600' : '400'}
-                fontSize="11"
+                fontSize="11.5"
               >
                 {d.month}
               </text>
@@ -215,7 +217,7 @@ export function DonutBreakdown({ items, centerLabel, centerValue }) {
           offset += seg;
           return el;
         })}
-        <text x="72" y="67" textAnchor="middle" fill="var(--text-muted)" fontSize="10.5">
+        <text x="72" y="67" textAnchor="middle" fill="var(--text-muted)" fontSize="11.5">
           {activeIdx !== null ? items[activeIdx].label.split('/')[0].trim() : centerLabel}
         </text>
         <text x="72" y="86" textAnchor="middle" fill="var(--text-primary)" fontSize="17" fontWeight="700" fontFamily="var(--font-mono)">
@@ -248,7 +250,7 @@ export function DonutBreakdown({ items, centerLabel, centerValue }) {
               </span>
               <span className="mono" style={{ fontWeight: 600 }}>
                 {item.displayValue ?? item.value}{' '}
-                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400 }}>({pct}%)</span>
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 400 }}>({pct}%)</span>
               </span>
             </div>
           );

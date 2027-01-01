@@ -231,7 +231,7 @@ export function DashboardPage({ onOpenQuotation }) {
             <>
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-outline-accent"
                 onClick={() => onOpenQuotation?.('manual')}
                 title="Create a new HVAC quotation manually"
               >
@@ -354,7 +354,7 @@ export function DashboardPage({ onOpenQuotation }) {
             >
               {topExpensesByCategory.map(([cat, amt]) => (
                 <div key={cat}>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase' }}>{cat}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textTransform: 'uppercase' }}>{cat}</div>
                   <div className="mono" style={{ fontSize: 13.5, fontWeight: 700, marginTop: 2 }}>
                     {formatINR(amt)}
                   </div>
@@ -369,7 +369,7 @@ export function DashboardPage({ onOpenQuotation }) {
             <h3 className="card-title">HVAC Pipeline &amp; AMC Contracts</h3>
             {canAccess('machines') && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActivePage('machines')}>
-                AMC Desk →
+                AMC Desk <span className="btn-arrow">→</span>
               </button>
             )}
           </div>
@@ -406,7 +406,7 @@ export function DashboardPage({ onOpenQuotation }) {
                             <span style={{ width: 7, height: 7, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
                             {c.siteName.split(',')[0]}
                           </span>
-                          <span className={`badge ${getStatusBadgeClass(c.status)}`} style={{ fontSize: 10.5, padding: '2px 7px', flexShrink: 0 }}>
+                          <span className={`badge badge-sm ${getStatusBadgeClass(c.status)}`} style={{ flexShrink: 0 }}>
                             {c.status}
                           </span>
                         </div>
@@ -417,7 +417,7 @@ export function DashboardPage({ onOpenQuotation }) {
                           <div className="progress-track">
                             <div className="progress-fill" style={{ width: `${pct}%`, background: dotColor }} />
                           </div>
-                          <span className="mono" style={{ fontSize: 11, fontWeight: 600 }}>
+                          <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
                             {c.visitsCompleted}/{c.visitsPlanned} PM
                           </span>
                         </div>
@@ -443,7 +443,7 @@ export function DashboardPage({ onOpenQuotation }) {
             </div>
             {canAccess('jobs') && (
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setActivePage('jobs')}>
-                Open Projects →
+                Open Projects <span className="btn-arrow">→</span>
               </button>
             )}
           </div>
@@ -495,7 +495,7 @@ export function DashboardPage({ onOpenQuotation }) {
                     >
                       <td>
                         <div className="mono" style={{ fontWeight: 700 }}>{job.jobNumber}</div>
-                        <span className={`badge ${getStatusBadgeClass(job.priority)}`} style={{ fontSize: 10, padding: '1px 6px', marginTop: 2 }}>
+                        <span className={`badge badge-sm ${getStatusBadgeClass(job.priority)}`} style={{ marginTop: 2 }}>
                           {job.priority}
                         </span>
                       </td>
@@ -519,7 +519,7 @@ export function DashboardPage({ onOpenQuotation }) {
                         {formatDate(job.expectedDeliveryDate)}
                         {delayed && (
                           <div>
-                            <span className="badge badge-rose" style={{ marginTop: 3, fontSize: 10 }}>DELAYED</span>
+                            <span className="badge badge-rose badge-sm" style={{ marginTop: 3 }}>DELAYED</span>
                           </div>
                         )}
                       </td>
@@ -549,7 +549,7 @@ export function DashboardPage({ onOpenQuotation }) {
             </div>
             {canAccess('users') && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActivePage('users')}>
-                Full Audit →
+                Full Audit <span className="btn-arrow">→</span>
               </button>
             )}
           </div>
@@ -565,13 +565,13 @@ export function DashboardPage({ onOpenQuotation }) {
                     <span className="activity-dot" />
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
                       <span style={{ fontSize: 13, fontWeight: 600 }}>{log.action}</span>
-                      <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                      <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                         {log.timestamp}
                       </span>
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>{log.details}</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
-                      {log.user} · <span className="badge badge-neutral" style={{ fontSize: 10, padding: '1px 6px' }}>{log.module}</span>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 3 }}>
+                      {log.user} · <span className="badge badge-neutral badge-sm">{log.module}</span>
                     </div>
                   </div>
                 ))}

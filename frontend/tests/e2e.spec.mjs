@@ -373,13 +373,28 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await page.click('button:has-text("Delete Invoice")');
     await expect(page.locator(`tr:has-text("${uniqueSup}")`)).toHaveCount(0);
 
-    // Verify Purchase Orders modal also exposes saved PO / Material items dropdown
+    // Verify Purchase Orders creation AND saved PO / Material items dropdown reuse
     await page.click('button.tab-btn:has-text("Purchase Orders")');
+    await page.click('button:has-text("Create Purchase Order")');
+    await expect(page.locator('#po-form')).toBeVisible();
+    const poVendor = `VendorPO_${Date.now().toString().slice(-4)}`;
+    const poManualSupBtn = page.locator('#po-form button:has-text("+ Enter Supplier Manually")');
+    if (await poManualSupBtn.isVisible()) await poManualSupBtn.click();
+    await page.locator('#po-form input[placeholder*="supplier / vendor name"]').fill(poVendor);
+    const poRow1 = page.locator('#po-form .po-line-grid:not(.line-grid-header)').first();
+    await poRow1.locator('input[placeholder*="material / item name"]').fill('Copper Insulation Sleeve 1/2');
+    await poRow1.locator('input[placeholder="Qty"]').fill('5');
+    await poRow1.locator('input[placeholder="Rate ₹"]').fill('350');
+    await page.click('button[form="po-form"]:has-text("Issue Purchase Order")');
+    await expect(page.locator(`tr:has-text("${poVendor}")`)).toBeVisible();
+
     await page.click('button:has-text("Create Purchase Order")');
     await expect(page.locator('#po-form')).toBeVisible();
     const poReuse = page.locator('#po-form .po-line-grid:not(.line-grid-header)').first();
     await poReuse.locator('button[aria-label="Toggle PO Material options"]').click();
-    await expect(poReuse.locator('.status-dropdown-menu button').first()).toBeVisible();
+    await expect(poReuse.locator('.status-dropdown-menu')).toContainText('Copper Insulation Sleeve 1/2');
+    await poReuse.locator('.status-dropdown-menu button:has-text("Copper Insulation Sleeve 1/2")').first().click();
+    await expect(poReuse.locator('input[placeholder="Rate ₹"]')).toHaveValue('350');
     await page.click('.modal-header button[aria-label="Close"]');
 
     expect(pageErrors).toEqual([]);
@@ -1132,6 +1147,168 @@ test.describe('AB ENTERPRISE HVAC ERP End-to-End Suite', () => {
     await page.reload({ waitUntil: 'networkidle' });
     await page.click('button.tab-btn:has-text("Cash Expense Management")');
     await expect(page.locator(`tr:has-text("${siteSrc}")`)).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('E-Way Bill Part-A Slip supports fractional qty, PDF download share, edit, status change, and delete', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+
+    await page.goto('/');
+    await page.fill('#login-user-id', ADMIN_USER);
+    await page.fill('#login-password', ADMIN_PASS);
+    await page.click('button[type="submit"]');
+    await expect(page.locator('h1.page-title')).toContainText('Welcome back');
+
+    const consignee = `QA EWB Recipient ${Date.now()}`;
+    await page.click('button.nav-item:has-text("Proforma & Tax Invoices")');
+    await page.click('button.tab-btn:has-text("E-Way Bills")');
+    await page.click('button:has-text("New E-Way Bill")');
+    await expect(page.locator('.modal')).toBeVisible();
+
+    await page.fill('#ewb-form input[placeholder*="6722"]', '6722 9900 1122');
+    await page.fill('#ewb-form input[placeholder*="Select or enter Recipient Name"]', consignee);
+    await page.fill('#ewb-form input[placeholder*="Goods / HVAC Equipment"]', 'Copper Coil Fractional Lot');
+    await page.fill('#ewb-form input[placeholder="Qty"]', '0.5');
+    await page.fill('#ewb-form input[placeholder="Rate ₹"]', '12000');
+    await page.fill('#ewb-form input[placeholder*="91 or INV"]', '99');
+
+    expect(await page.locator('#ewb-form').evaluate((f) => f.checkValidity())).toBe(true);
+    await page.click('button[form="ewb-form"]:has-text("Save E-Way Bill")');
+
+    // Automatically opens Part-A Slip printable modal -> test Send Email dynamic PDF download
+    await expect(page.locator('.modal-title')).toContainText('Part - A Slip');
+    await expect(page.locator('.print-doc')).toContainText(consignee);
+
+    const [dl] = await Promise.all([
+      page.waitForEvent('download'),
+      page.click('.modal-footer button:has-text("Send Email")')
+    ]);
+    expect(dl.suggestedFilename()).toContain('.pdf');
+
+    await page.click('.modal-header button[aria-label="Close"]');
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    const row = page.locator(`tr:has-text("${consignee}")`);
+    await expect(row).toBeVisible();
+    await row.locator('select').selectOption('Extended');
+    await expect(row.locator('select')).toHaveValue('Extended');
+
+    // Edit & Delete
+    await row.locator('button:has-text("Edit")').click();
+    await expect(page.locator('#ewb-form input[placeholder="Qty"]')).toHaveValue('0.5');
+    await page.click('.modal-footer button:has-text("Cancel")');
+
+    await row.locator('button:has-text("Delete")').click();
+    await expect(page.locator('.modal-title')).toContainText('Delete E-Way Bill');
+    await page.click('.modal-footer button:has-text("Delete")');
+    await expect(page.locator(`tr:has-text("${consignee}")`)).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Customers GST search prompt, Billing fractional receipt, Users lifecycle CRUD, and network failure handling', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+
+    await page.goto('/');
+    await page.fill('#login-user-id', ADMIN_USER);
+    await page.fill('#login-password', ADMIN_PASS);
+    await page.click('button[type="submit"]');
+    await expect(page.locator('h1.page-title')).toContainText('Welcome back');
+
+    // 1) Customers & Sites: 15-char GSTIN not found -> Add Manually with this GSTIN -> Create & Edit
+    const rand4 = String(Math.floor(1000 + Math.random() * 8999));
+    const custName = `QA Tower HVAC ${rand4}`;
+    const testGstin = `24AAACB${rand4}A1Z5`;
+    await page.click('button.nav-item:has-text("Customers & Sites")');
+    await page.fill('input[placeholder*="Search company"]', testGstin);
+    await expect(page.locator('td:has-text("is not present in the database")')).toBeVisible();
+    await page.click('button:has-text("Add Manually with this GSTIN")');
+    await expect(page.locator('#customer-form')).toBeVisible();
+    await page.fill('#customer-form input[placeholder*="Virtus"]', custName);
+    await page.locator('#customer-form input[placeholder="10-digit number"]').first().fill('9876543210');
+    await page.click('button[form="customer-form"]:has-text("Create Customer")');
+    await page.fill('input[placeholder*="Search company"]', '');
+    const custRow = page.locator(`tr:has-text("${custName}")`);
+    await expect(custRow).toBeVisible();
+
+    await custRow.locator('button:has-text("Edit")').click();
+    await page.fill('#customer-form input[placeholder*="Virtus"]', `${custName} Updated`);
+    await page.click('button[form="customer-form"]:has-text("Save Changes")');
+    await expect(page.locator(`tr:has-text("${custName} Updated")`)).toBeVisible();
+
+    // 2) Billing: Tax Invoice + Fractional Receipt (min=0.01) + Receipts & Outstanding tabs
+    await page.click('button.nav-item:has-text("Proforma & Tax Invoices")');
+    await page.click('button.tab-btn:has-text("Tax Invoices")');
+    await page.click('button:has-text("Generate Tax Invoice")');
+    const custSelect = page.locator('#inv-form .form-group:has-text("Customer") select');
+    const matchingOptVal = await custSelect.locator(`option:has-text("${custName} Updated")`).first().getAttribute('value');
+    if (matchingOptVal) await custSelect.selectOption(matchingOptVal);
+    await page.locator('#inv-form .inv-line-grid:not(.line-grid-header) input[placeholder*="Description"]').first().fill('Chiller Commissioning Fee');
+    await page.locator('#inv-form .inv-line-grid:not(.line-grid-header) input[placeholder="Rate ₹"]').first().fill('100');
+    await page.click('button[form="inv-form"]');
+    const invRow = page.locator(`tbody tr:has-text("${custName} Updated")`).first();
+    await expect(invRow).toBeVisible();
+    await invRow.locator('button:has-text("Receive")').first().click();
+    await expect(page.locator('#pay-form')).toBeVisible();
+    await page.fill('#pay-form input[type="number"]', '0.50');
+    await page.fill('#pay-form input.mono', `UTR-QA-${rand4}`);
+    await page.click('button[form="pay-form"]:has-text("Record Receipt")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+    await page.click('button.tab-btn:has-text("Payment Receipts")');
+    await expect(page.locator(`td:has-text("UTR-QA-${rand4}")`).first()).toBeVisible();
+    await page.click('button.tab-btn:has-text("Customer Outstanding")');
+    await expect(page.locator(`tr:has-text("${custName} Updated")`)).toBeVisible();
+
+    // 3) Users, Roles & Audit: Create -> Edit Role -> Reset Password -> Toggle -> Audit Logs -> Delete
+    const staffUid = `qa_staff_${Date.now().toString().slice(-4)}`;
+    await page.click('button.nav-item:has-text("Users, Roles & Audit")');
+    await page.click('button:has-text("Add Staff User")');
+    await page.fill('#user-form input[placeholder*="ramesh_site"]', staffUid);
+    await page.fill('#user-form input[type="password"]', 'Pass@1234');
+    await page.locator('#user-form .form-group:has-text("Full Name") input').fill('QA Staff Engineer');
+    await page.fill('#user-form input[type="email"]', `${staffUid}@ab.com`);
+    await page.selectOption('#user-form select >> nth=0', 'role-operator');
+    await page.fill('#user-form input[placeholder="10-digit number"]', '9876543210');
+    await page.click('button[form="user-form"]:has-text("Create User")');
+    const staffRow = page.locator(`tr:has-text("${staffUid}")`);
+    await expect(staffRow).toBeVisible();
+
+    await staffRow.locator('button:has-text("Edit")').click();
+    await page.selectOption('#user-form select >> nth=0', 'role-supervisor');
+    await page.click('button[form="user-form"]:has-text("Save Changes")');
+    await expect(staffRow.locator('select')).toHaveValue('role-supervisor');
+
+    await staffRow.locator('button:has-text("Reset Password")').click();
+    await expect(page.locator('#reset-pw-form')).toBeVisible();
+    const pwInputs = page.locator('#reset-pw-form input[type="password"]');
+    await pwInputs.nth(0).fill('NewPass@999');
+    await pwInputs.nth(1).fill('NewPass@999');
+    await page.click('button[form="reset-pw-form"]:has-text("Update Password")');
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    await staffRow.locator('button:has-text("Delete")').click();
+    await page.click('.modal-footer button:has-text("Delete User")');
+    await expect(page.locator(`tr:has-text("${staffUid}")`)).toHaveCount(0);
+
+    await page.click('button.tab-btn:has-text("Module Access Control Matrix")');
+    await expect(page.locator('h3:has-text("Module Access Matrix")')).toBeVisible();
+    await page.click('button.tab-btn:has-text("System Audit Logs")');
+    await expect(page.locator('tbody tr').first()).toBeVisible();
+
+    // 4) Network Failure Handling on Customers POST -> Clean error feedback without crash
+    await page.click('button.nav-item:has-text("Customers & Sites")');
+    await page.route('**/api/customers', (route) => {
+      if (route.request().method() === 'POST') return route.abort('failed');
+      return route.continue();
+    });
+    await page.click('button:has-text("Add New Customer")');
+    await page.fill('#customer-form input[placeholder*="Virtus"]', 'Offline Fail Test');
+    await page.click('button[form="customer-form"]:has-text("Create Customer")');
+    await expect(page.locator('.toast').first()).toBeVisible();
+    await page.unroute('**/api/customers');
+    await page.click('.modal-header button[aria-label="Close"]');
+
     expect(pageErrors).toEqual([]);
   });
 });

@@ -1,23 +1,24 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { ErpProvider, useErp } from './context/ErpContext';
 import { Layout } from './components/Layout';
 import { LoginScreen } from './components/LoginScreen';
-import { DashboardPage } from './pages/DashboardPage';
-import { CustomersPage } from './pages/CustomersPage';
-import { QuotationsPage } from './pages/QuotationsPage';
-import { JobsPage } from './pages/JobsPage';
-import { ProductionPage } from './pages/ProductionPage';
-import { MachinesPage } from './pages/MachinesPage';
-import { MaterialRequestsPage } from './pages/MaterialRequestsPage';
-import { MaterialsPage } from './pages/MaterialsPage';
-import { ProcurementPage } from './pages/ProcurementPage';
-import { ToolingPage } from './pages/ToolingPage';
-import { SuppliersPage } from './pages/SuppliersPage';
-import { BillingPage } from './pages/BillingPage';
-import { ExpensesPage } from './pages/ExpensesPage';
-import { DispatchPage } from './pages/DispatchPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { UsersPage } from './pages/UsersPage';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const CustomersPage = lazy(() => import('./pages/CustomersPage').then((m) => ({ default: m.CustomersPage })));
+const QuotationsPage = lazy(() => import('./pages/QuotationsPage').then((m) => ({ default: m.QuotationsPage })));
+const JobsPage = lazy(() => import('./pages/JobsPage').then((m) => ({ default: m.JobsPage })));
+const ProductionPage = lazy(() => import('./pages/ProductionPage').then((m) => ({ default: m.ProductionPage })));
+const MachinesPage = lazy(() => import('./pages/MachinesPage').then((m) => ({ default: m.MachinesPage })));
+const MaterialRequestsPage = lazy(() => import('./pages/MaterialRequestsPage').then((m) => ({ default: m.MaterialRequestsPage })));
+const MaterialsPage = lazy(() => import('./pages/MaterialsPage').then((m) => ({ default: m.MaterialsPage })));
+const ProcurementPage = lazy(() => import('./pages/ProcurementPage').then((m) => ({ default: m.ProcurementPage })));
+const ToolingPage = lazy(() => import('./pages/ToolingPage').then((m) => ({ default: m.ToolingPage })));
+const SuppliersPage = lazy(() => import('./pages/SuppliersPage').then((m) => ({ default: m.SuppliersPage })));
+const BillingPage = lazy(() => import('./pages/BillingPage').then((m) => ({ default: m.BillingPage })));
+const ExpensesPage = lazy(() => import('./pages/ExpensesPage').then((m) => ({ default: m.ExpensesPage })));
+const DispatchPage = lazy(() => import('./pages/DispatchPage').then((m) => ({ default: m.DispatchPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
 
 function ErpRouter() {
   const { activePage, setActivePage, isAuthenticated, canAccess } = useErp();
@@ -116,7 +117,16 @@ function ErpRouter() {
 
   return (
     <Layout onOpenProcurementRequest={(requestId) => setOpenProcurementRequestId(requestId)}>
-      {renderPage()}
+      <Suspense
+        fallback={
+          <div className="card module-loader" role="status" aria-live="polite">
+            <span className="spinner-ring" aria-hidden="true" />
+            <span>Loading workspace...</span>
+          </div>
+        }
+      >
+        {renderPage()}
+      </Suspense>
     </Layout>
   );
 }

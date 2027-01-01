@@ -332,8 +332,8 @@ export function BillingPage({ launchTab, onClearLaunchTab }) {
                 >
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span className="mono" style={{ fontWeight: 700 }}>{inv.invoiceNumber}</span>
-                      <span className="badge badge-cyan" style={{ fontSize: 10 }}>
+                      <span className="mono nowrap" style={{ fontWeight: 700 }}>{inv.invoiceNumber}</span>
+                      <span className="badge badge-cyan badge-sm">
                         {inv.docType === 'Proforma' ? 'Proforma' : 'Tax'}
                       </span>
                     </div>

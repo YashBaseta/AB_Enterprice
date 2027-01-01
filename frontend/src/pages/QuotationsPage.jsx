@@ -444,7 +444,7 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
         </div>
 
         <div className="table-wrap">
-          <table className="table">
+          <table className="table table-compact">
             <thead>
               <tr>
                 <th>Quote #</th>
@@ -510,8 +510,8 @@ export function QuotationsPage({ launchMode, onClearLaunchMode, onOpenBilling })
                     }}
                   >
                     <td>
-                      <div className="mono" style={{ fontWeight: 600 }}>{qtn.quotationNumber}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Valid: {formatDate(qtn.validUntil)}</div>
+                      <div className="mono nowrap" style={{ fontWeight: 600 }}>{qtn.quotationNumber}</div>
+                      <div className="nowrap" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Valid: {formatDate(qtn.validUntil)}</div>
                     </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{t.cust?.companyName || 'Unassigned Customer'}</div>

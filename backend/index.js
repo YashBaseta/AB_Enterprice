@@ -44,7 +44,7 @@ app.use((err, _req, res, next) => {
     return res.status(400).json({ error: 'Invalid JSON request payload.' });
   }
   if (err && err.type === 'entity.too.large') {
-    return res.status(413).json({ error: 'Request payload exceeds maximum 5MB limit.' });
+    return res.status(413).json({ error: 'Request payload exceeds maximum 10MB limit.' });
   }
   return next(err);
 });
@@ -818,10 +818,54 @@ app.get('/api/bootstrap', async (req, res) => {
   }
 });
 
+// Sliding-window failed-login rate limiter (protects against credential stuffing)
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MAX_LOGIN_FAILS_PER_USER = 10;
+const MAX_LOGIN_FAILS_PER_IP = 50;
+const loginUserFailBuckets = new Map();
+const loginIpFailBuckets = new Map();
+
+function pruneRecent(map, key, windowMs = LOGIN_WINDOW_MS) {
+  const now = Date.now();
+  const list = (map.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (list.length > 0) map.set(key, list);
+  else map.delete(key);
+  return list;
+}
+
+function getClientIp(req) {
+  return String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+}
+
+function recordFailedLogin(ip, userId) {
+  const now = Date.now();
+  const userKey = `${ip}::${String(userId || '').trim().toLowerCase()}`;
+  const uList = pruneRecent(loginUserFailBuckets, userKey);
+  uList.push(now);
+  loginUserFailBuckets.set(userKey, uList);
+
+  const ipList = pruneRecent(loginIpFailBuckets, ip);
+  ipList.push(now);
+  loginIpFailBuckets.set(ip, ipList);
+}
+
 // Authentication
 app.post('/api/auth/login', withTx(async (req, client) => {
   const userId = String(req.body?.userId || '').trim();
   const password = String(req.body?.password || '');
+  const clientIp = getClientIp(req);
+  const userKey = `${clientIp}::${userId.toLowerCase()}`;
+
+  if (
+    pruneRecent(loginUserFailBuckets, userKey).length >= MAX_LOGIN_FAILS_PER_USER ||
+    pruneRecent(loginIpFailBuckets, clientIp).length >= MAX_LOGIN_FAILS_PER_IP
+  ) {
+    throw Object.assign(
+      new Error('Too many failed login attempts. Please wait 15 minutes before trying again.'),
+      { statusCode: 429 }
+    );
+  }
+
   if (!userId || !password) {
     throw Object.assign(new Error('User ID and password are required.'), { statusCode: 400 });
   }
@@ -831,11 +875,13 @@ app.post('/api/auth/login', withTx(async (req, client) => {
   );
   const user = rows[0];
   if (!user || !verifyPassword(password, user.password_hash)) {
+    recordFailedLogin(clientIp, userId);
     throw Object.assign(new Error('Invalid User ID or password.'), { statusCode: 401 });
   }
   if (user.status !== 'Active') {
     throw Object.assign(new Error('This user account is inactive. Contact Owner / Admin.'), { statusCode: 403 });
   }
+  loginUserFailBuckets.delete(userKey);
   const roleRes = await client.query('SELECT * FROM roles WHERE id = $1', [user.role_id]);
   const roleName = roleRes.rows[0]?.name || 'Staff';
   await writeAudit(client, 'Authentication', 'User Login', `Signed in as ${user.username} (${roleName})`, {

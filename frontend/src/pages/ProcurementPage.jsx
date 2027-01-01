@@ -9,6 +9,7 @@ import {
   COMPANY_INFO,
   formatDate,
   getStatusBadgeClass,
+  isSafeAttachmentDataUrl,
   PROCUREMENT_UOMS,
   sanitizePhoneInput,
   todayISO
@@ -545,12 +546,12 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
       )}
 
       {/* Admin Dashboard KPIs (Zero Monetary Pricing) */}
-      <div className="kpi-grid no-print" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
+      <div className="kpi-grid no-print">
         <div className="kpi-card">
           <span className="kpi-label">Total Requests</span>
           <span className="kpi-value">{dashboardStats.totalRequests}</span>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--amber)' }}>
           <span className="kpi-label">Pending Requests</span>
           <span className="kpi-value" style={{ color: 'var(--amber)' }}>{dashboardStats.pendingRequests}</span>
         </div>
@@ -558,7 +559,7 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
           <span className="kpi-label">Under Review</span>
           <span className="kpi-value">{dashboardStats.underReview}</span>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--emerald)' }}>
           <span className="kpi-label">Approved Requests</span>
           <span className="kpi-value" style={{ color: 'var(--emerald)' }}>{dashboardStats.approvedRequests}</span>
         </div>
@@ -566,7 +567,7 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
           <span className="kpi-label">Partially Approved</span>
           <span className="kpi-value" style={{ color: 'var(--accent)' }}>{dashboardStats.partiallyApproved}</span>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--rose)' }}>
           <span className="kpi-label">Rejected Requests</span>
           <span className="kpi-value" style={{ color: 'var(--rose)' }}>{dashboardStats.rejectedRequests}</span>
         </div>
@@ -574,11 +575,11 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
           <span className="kpi-label">POs Generated</span>
           <span className="kpi-value">{dashboardStats.purchaseOrdersGenerated}</span>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--amber)' }}>
           <span className="kpi-label">Pending Delivery</span>
           <span className="kpi-value" style={{ color: 'var(--amber)' }}>{dashboardStats.ordersPendingDelivery}</span>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--emerald)' }}>
           <span className="kpi-label">Completed Orders</span>
           <span className="kpi-value" style={{ color: 'var(--emerald)' }}>{dashboardStats.completedOrders}</span>
         </div>
@@ -1306,11 +1307,14 @@ export function ProcurementPage({ openRequestId, onClearOpenRequest }) {
                         <td>
                           <div style={{ fontWeight: 600 }}>{it.materialName}</div>
                           <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{it.materialCategory}</div>
-                          {it.attachmentName && (
-                            <a href={it.attachmentData || '#'} download={it.attachmentName} style={{ fontSize: 11, color: 'var(--accent)' }}>
-                              {it.attachmentName}
-                            </a>
-                          )}
+                          {it.attachmentName &&
+                            (isSafeAttachmentDataUrl(it.attachmentData) ? (
+                              <a href={it.attachmentData} download={it.attachmentName} style={{ fontSize: 11, color: 'var(--accent)' }}>
+                                {it.attachmentName}
+                              </a>
+                            ) : (
+                              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{it.attachmentName}</span>
+                            ))}
                         </td>
                         <td style={{ fontSize: 12 }}>
                           <div>{it.description || '—'}</div>

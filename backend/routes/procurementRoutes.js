@@ -24,6 +24,9 @@ function normalizeStr(v) {
   return String(v || '').trim().toLowerCase();
 }
 
+const SAFE_ATTACHMENT_DATA_REGEX =
+  /^data:(image\/(png|jpeg|jpg|webp|gif)|application\/(pdf|msword|vnd\.openxmlformats-officedocument\.wordprocessingml\.document));base64,[A-Za-z0-9+/=]+$/i;
+
 function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validatePhone10, validateEmail }) {
   const router = express.Router();
 
@@ -185,6 +188,12 @@ function createProcurementRouter({ withTx, requireAnyModule, writeAudit, validat
         }
         if (attachmentData.length > 3 * 1024 * 1024) {
           throw Object.assign(new Error(`Material row #${idx + 1}: Reference file exceeds 2 MB limit.`), { statusCode: 400 });
+        }
+        if (attachmentData && !SAFE_ATTACHMENT_DATA_REGEX.test(attachmentData)) {
+          throw Object.assign(
+            new Error(`Material row #${idx + 1}: Unsupported reference attachment type. Upload PNG, JPG, WEBP, GIF, PDF, or Word document.`),
+            { statusCode: 400 }
+          );
         }
 
         return {

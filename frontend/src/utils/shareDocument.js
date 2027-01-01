@@ -1,5 +1,3 @@
-import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas';
 import { COMPANY_INFO, formatDate, formatINR, formatINRDecimal } from './formatters';
 
 function formatWhatsAppNumber(phone) {
@@ -49,6 +47,11 @@ export function printWithDocumentTitle(docTitle) {
 export async function downloadActivePrintPdf(fileNameBase) {
   const el = document.querySelector('.modal-backdrop-printable .print-doc');
   if (!el) return null;
+
+  const [{ jsPDF }, { default: html2canvas }] = await Promise.all([
+    import('jspdf'),
+    import('html2canvas')
+  ]);
 
   const canvas = await html2canvas(el, {
     scale: 2,

@@ -49,15 +49,16 @@ export function GstLookupField({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <label className="form-label" style={{ margin: 0 }}>{label}</label>
         {activeStatus && (
-          <span className={`badge ${getStatusBadgeClass(activeStatus)}`} style={{ fontSize: 10.5 }}>
+          <span className={`badge badge-sm ${getStatusBadgeClass(activeStatus)}`}>
             GST: {activeStatus}{activeType ? ` · ${activeType}` : ''}
           </span>
         )}
       </div>
 
-      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         <input
           className="input mono"
+          style={{ flex: '1 1 180px' }}
           maxLength={15}
           value={gstin}
           onChange={(e) => {
@@ -131,12 +132,11 @@ export function GstLookupField({
                 : ''}
             </span>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              {resultInfo?.cached && <span className="badge badge-neutral" style={{ fontSize: 10 }}>Cached</span>}
+              {resultInfo?.cached && <span className="badge badge-neutral badge-sm">Cached</span>}
               {onOpenComparison && resultInfo?.data && (
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  style={{ padding: '2px 8px', fontSize: 11 }}
                   onClick={() => onOpenComparison(resultInfo.data)}
                 >
                   Compare Fields
